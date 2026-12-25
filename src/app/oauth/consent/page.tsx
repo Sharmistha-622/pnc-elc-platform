@@ -190,13 +190,12 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
           choose Cancel.
         </p>
 
-        <form className="mt-5 flex gap-2">
+        <form action={decide} className="mt-5 flex gap-2">
           <input type="hidden" name="authorization_id" value={data.authorization_id} />
           <button
             type="submit"
             name="decision"
             value="deny"
-            formAction={decide}
             className="inline-flex h-9 flex-1 items-center justify-center rounded-lg border border-border px-4 text-sm font-medium text-foreground hover:bg-muted"
           >
             Cancel
@@ -205,7 +204,6 @@ export default async function OAuthConsentPage({ searchParams }: { searchParams:
             type="submit"
             name="decision"
             value="approve"
-            formAction={decide}
             className="inline-flex h-9 flex-1 items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
           >
             Allow
