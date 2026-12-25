@@ -142,6 +142,25 @@ people side of the house. The database holds the same line, so a Platform
 Admin cannot reach past the route and nest teams through PostgREST with the
 anon key (#220).
 
+## Seniority levels
+
+How senior a role is, as a short ordered list (1 is the most senior). It
+exists for decision rights and for reading the organisation. **It is not a
+pay band**, and nothing salary-linked is held in core: that lives in the
+vault (`docs/vault-inventory.md`).
+
+| Feature | Roles | Reaches |
+|---|---|---|
+| `seniorityLevels` | Super Admin, PnC Admin | Maintaining the list (**Data Management → Seniority Levels**), and setting a person's designation and level in **Users & Roles**. Matches the "people roles write" policy on `seniority_levels` in `202612251100_seniority_levels.sql` |
+
+Reading the list is open to every staff role, through `/api/seniority-levels`
+and `public.directory`, because every chart and every picker shows it.
+
+This is the one lookup list that is not `masterData`. Departments, campuses
+and employment types are reference data the platform team maintains; how
+senior someone is counted, and what their job title says, is P&C's. Platform
+Admin and Platform Ops reach the screen read-only, through `dataManagement`.
+
 ## Granting
 
 - **Super Admin grants every sensitive role.** Exec View and Platform Admin

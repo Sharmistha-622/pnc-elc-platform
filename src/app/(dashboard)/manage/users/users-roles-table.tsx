@@ -59,10 +59,12 @@ import { EditUserDialog } from "./_components/edit-user-dialog";
 import { UserAuditDialog } from "./_components/user-audit-dialog";
 import type { UserRow } from "@/lib/rbac/listUsersWithRoles";
 import type { Department } from "@/lib/departments/types";
+import type { SeniorityLevel } from "@/lib/seniority-levels/types";
 
 interface UsersRolesTableProps {
   initialUsers: UserRow[];
   initialDepartments?: Department[];
+  initialSeniorityLevels?: SeniorityLevel[];
   isConfigured?: boolean;
   /** The signed-in user's real role, used to scope the role picker. */
   callerRole?: UserRole | null;
@@ -108,6 +110,7 @@ const ROLE_TABS: { id: string; label: string; icon: React.ElementType }[] = [
 export function UsersRolesTable({
   initialUsers,
   initialDepartments = [],
+  initialSeniorityLevels = [],
   isConfigured = true,
   callerRole = null,
   breakGlass = false,
@@ -587,6 +590,7 @@ export function UsersRolesTable({
         breakGlass={breakGlass}
         user={editingUser}
         departments={departments}
+        seniorityLevels={initialSeniorityLevels}
         open={Boolean(editingUser)}
         onOpenChange={(open) => {
           if (!open) setEditingUser(null);

@@ -36,10 +36,16 @@ import {
   FileText,
   AlertCircle,
   Save,
+  Layers,
+  IdCard,
 } from "lucide-react";
 import type { UserRow } from "@/lib/rbac/listUsersWithRoles";
 import type { Department } from "@/lib/departments/types";
+import type { SeniorityLevel } from "@/lib/seniority-levels/types";
 import { NO_TEAM_VALUE, TeamTreeSelect } from "@/components/shared/team-tree-select";
+
+/** "No level", because a Radix select item cannot carry an empty value. */
+const NO_LEVEL_VALUE = "__none__";
 
 interface EditUserDialogProps {
   user: UserRow | null;
@@ -47,6 +53,8 @@ interface EditUserDialogProps {
   onOpenChange: (open: boolean) => void;
   onUserUpdated?: (updated: UserRow) => void;
   departments?: Department[];
+  /** Active seniority levels, most senior first. Empty is a usable state. */
+  seniorityLevels?: SeniorityLevel[];
   /**
    * The signed-in user's own role. The picker offers only what they may
    * actually grant, so a Platform Admin is never shown Super Admin and the
@@ -67,6 +75,7 @@ export function EditUserDialog({
   onOpenChange,
   onUserUpdated,
   departments = [],
+  seniorityLevels = [],
   callerRole = null,
   breakGlass = false,
 }: EditUserDialogProps) {
@@ -81,8 +90,14 @@ export function EditUserDialog({
   // keeps the flat list of top-level names they have always had: nesting the
   // organisation is not theirs to change. The server decides either way.
   const mayPickSubTeam = Boolean(callerRole && FEATURE_ACCESS.teamStructure.includes(callerRole));
+  // The job title and the seniority level. Super Admin and PnC Admin, the
+  // same two roles the database lets write `seniority_levels`. Nobody else
+  // is shown the fields, and the server refuses them either way.
+  const maySetPersonDetails = Boolean(callerRole && FEATURE_ACCESS.seniorityLevels.includes(callerRole));
   const [role, setRole] = useState<UserRole>("employee");
   const [team, setTeam] = useState<string>("None");
+  const [designation, setDesignation] = useState<string>("");
+  const [seniorityLevelId, setSeniorityLevelId] = useState<string>(NO_LEVEL_VALUE);
   const [deptList, setDeptList] = useState<Department[]>(departments);
   const [reason, setReason] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -104,6 +119,8 @@ export function EditUserDialog({
     if (user) {
       setRole((user.role as UserRole) || "employee");
       setTeam(user.team || "None");
+      setDesignation(user.designation || "");
+      setSeniorityLevelId(user.seniorityLevelId || NO_LEVEL_VALUE);
       setReason("");
     }
   }, [user, open]);
@@ -170,9 +187,14 @@ export function EditUserDialog({
   const isImmutable = user.email ? IMMUTABLE_SUPER_ADMIN_EMAILS.includes(user.email.toLowerCase()) : false;
   const initialRole = (user.role as UserRole) || "employee";
 
+  const initialDesignation = user.designation || "";
+  const initialSeniorityLevelId = user.seniorityLevelId || NO_LEVEL_VALUE;
+
   const roleChanged = role !== initialRole;
   const teamChanged = team !== initialTeam;
-  const hasChanges = roleChanged || teamChanged;
+  const designationChanged = maySetPersonDetails && designation.trim() !== initialDesignation.trim();
+  const levelChanged = maySetPersonDetails && seniorityLevelId !== initialSeniorityLevelId;
+  const hasChanges = roleChanged || teamChanged || designationChanged || levelChanged;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -195,6 +217,10 @@ export function EditUserDialog({
         ...(mayPickSubTeam && teamChanged && selectedDepartmentId !== CURRENT_TEAM_VALUE
           ? { newDepartmentId: selectedDepartmentId === NO_TEAM_VALUE ? null : selectedDepartmentId }
           : {}),
+        ...(designationChanged ? { newDesignation: designation.trim() || null } : {}),
+        ...(levelChanged
+          ? { newSeniorityLevelId: seniorityLevelId === NO_LEVEL_VALUE ? null : seniorityLevelId }
+          : {}),
         currentRole: initialRole,
         currentTeam: initialTeam,
         reason: reason.trim(),
@@ -207,6 +233,10 @@ export function EditUserDialog({
             ...user,
             role,
             team: team === "None" ? null : team,
+            ...(designationChanged ? { designation: designation.trim() || null } : {}),
+            ...(levelChanged
+              ? { seniorityLevelId: seniorityLevelId === NO_LEVEL_VALUE ? null : seniorityLevelId }
+              : {}),
           });
         }
         onOpenChange(false);
@@ -368,6 +398,65 @@ export function EditUserDialog({
               )}
             </div>
 
+            {/* Designation and seniority level. P&C's, not the platform team's. */}
+            {maySetPersonDetails && (
+              <>
+                <div className="space-y-1">
+                  <Label
+                    htmlFor="user-edit-designation"
+                    className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
+                  >
+                    <IdCard className="h-3 w-3 text-muted-foreground" />
+                    Designation <span className="text-muted-foreground font-normal lowercase">(optional)</span>
+                  </Label>
+                  <Input
+                    id="user-edit-designation"
+                    type="text"
+                    placeholder="e.g. Engineering Lead"
+                    value={designation}
+                    maxLength={120}
+                    onChange={(e) => setDesignation(e.target.value)}
+                    disabled={isSubmitting}
+                    className="h-8 rounded-lg text-xs"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label
+                    htmlFor="user-edit-seniority"
+                    className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
+                  >
+                    <Layers className="h-3 w-3 text-muted-foreground" />
+                    Seniority Level <span className="text-muted-foreground font-normal lowercase">(optional)</span>
+                  </Label>
+                  <Select
+                    value={seniorityLevelId}
+                    onValueChange={(val: string) => setSeniorityLevelId(val)}
+                    disabled={isSubmitting || seniorityLevels.length === 0}
+                  >
+                    <SelectTrigger id="user-edit-seniority" className="w-full h-8 rounded-lg text-xs">
+                      <SelectValue placeholder="Select a level" />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-lg">
+                      <SelectItem value={NO_LEVEL_VALUE} className="rounded-lg text-xs">
+                        None
+                      </SelectItem>
+                      {seniorityLevels.map((level) => (
+                        <SelectItem key={level.id} value={level.id} className="rounded-lg text-xs">
+                          {level.rank}. {level.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-muted-foreground">
+                    {seniorityLevels.length === 0
+                      ? "No levels yet. Add them in Data Management \u2192 Seniority Levels."
+                      : "How senior the role is. Not a pay band."}
+                  </p>
+                </div>
+              </>
+            )}
+
             {/* Reason / Audit Note */}
             <div className="space-y-1">
               <Label
@@ -417,6 +506,30 @@ export function EditUserDialog({
                       <ArrowRight className="h-3 w-3 text-muted-foreground" />
                       <Badge className="bg-teal-600 text-white rounded-lg text-[10px] px-1.5 py-0 h-4 font-semibold">
                         {team}
+                      </Badge>
+                    </div>
+                  )}
+                  {designationChanged && (
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">Designation:</span>
+                      <Badge variant="outline" className="rounded-lg text-[10px] px-1.5 py-0 h-4">
+                        {initialDesignation || "None"}
+                      </Badge>
+                      <ArrowRight className="h-3 w-3 text-muted-foreground" />
+                      <Badge className="bg-teal-600 text-white rounded-lg text-[10px] px-1.5 py-0 h-4 font-semibold">
+                        {designation.trim() || "None"}
+                      </Badge>
+                    </div>
+                  )}
+                  {levelChanged && (
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">Seniority level:</span>
+                      <Badge variant="outline" className="rounded-lg text-[10px] px-1.5 py-0 h-4">
+                        {seniorityLevels.find((l) => l.id === initialSeniorityLevelId)?.name || "None"}
+                      </Badge>
+                      <ArrowRight className="h-3 w-3 text-muted-foreground" />
+                      <Badge className="bg-teal-600 text-white rounded-lg text-[10px] px-1.5 py-0 h-4 font-semibold">
+                        {seniorityLevels.find((l) => l.id === seniorityLevelId)?.name || "None"}
                       </Badge>
                     </div>
                   )}

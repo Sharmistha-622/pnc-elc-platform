@@ -4,6 +4,7 @@ import { FEATURE_ACCESS } from "@/lib/role-constants";
 import { isAdminClientConfigured } from "@/lib/supabase/admin";
 import { listUsersWithRoles } from "@/lib/rbac/listUsersWithRoles";
 import { getDepartments } from "@/lib/departments/service";
+import { getSeniorityLevels } from "@/lib/seniority-levels/service";
 import { UsersRolesTable } from "./users-roles-table";
 import { PageBanner } from "@/components/shared/page-banner";
 import { Users } from "lucide-react";
@@ -16,9 +17,10 @@ export default async function ManageUsersPage() {
     FEATURE_ACCESS.manageUsers.includes(caller.role) &&
     FEATURE_ACCESS.manageUsers.includes(caller.originalRole);
   const isConfigured = isAdminClientConfigured();
-  const [users, departments] = await Promise.all([
+  const [users, departments, seniorityLevels] = await Promise.all([
     listUsersWithRoles(),
     getDepartments(false),
+    getSeniorityLevels(false),
   ]);
 
   return (
@@ -32,6 +34,7 @@ export default async function ManageUsersPage() {
       <UsersRolesTable
         initialUsers={users}
         initialDepartments={departments}
+        initialSeniorityLevels={seniorityLevels}
         isConfigured={isConfigured}
         callerRole={caller.originalRole}
         breakGlass={caller.breakGlass}

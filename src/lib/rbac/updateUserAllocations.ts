@@ -13,7 +13,7 @@ import { guard } from '@/lib/rbac/guard'
 import { breakGlassCaller } from '@/lib/rbac/breakGlassAccess'
 import { BREAK_GLASS_REFUSALS, canBreakGlassChange } from '@/lib/rbac/breakGlass'
 import { CLEARED_PRE_EXIT_MARKERS } from '@/lib/rbac/lifecycle'
-import { syncEmployeeDepartment } from '@/lib/employees/syncDepartment'
+import { readEmployeeGeneralFields, syncEmployeeDepartment } from '@/lib/employees/syncDepartment'
 
 const GRANT_REFUSALS: Record<string, string> = {
   role_is_automatic:
@@ -44,6 +44,18 @@ export interface UpdateAllocationsInput {
    * moves the person out of every team; omit it to leave `newTeam` in charge.
    */
   newDepartmentId?: string | null
+  /**
+   * The person's job title. Omit to leave it as it is; an empty string or
+   * null clears it. Needs `seniorityLevels`, like the level below: both say
+   * what someone does and how senior they are, and both are P&C's.
+   */
+  newDesignation?: string | null
+  /**
+   * The person's seniority level, as a `public.seniority_levels` id, or null
+   * for none. An ORG level for decision rights — never a pay band, and never
+   * anything a salary is computed from.
+   */
+  newSeniorityLevelId?: string | null
   /** Ignored: the target's current role is looked up from `targetUserId`. */
   currentRole?: UserRole | null
   /** Ignored: the target's current team is looked up from `targetUserId`. */
@@ -162,8 +174,28 @@ function ordinaryRefusal(c: {
   return null
 }
 
+/**
+ * The names of the seniority levels with these ids, for the audit line. Read
+ * on the caller's own session: the list is `staff read`, and the caller has
+ * already passed the `seniorityLevels` guard to get here. Ids that are not
+ * found are simply absent, which is how a level that has been deleted is
+ * told from one that exists.
+ */
+async function seniorityLevelNames(ids: (string | null)[]): Promise<Map<string, string>> {
+  const wanted = [...new Set(ids.filter((id): id is string => Boolean(id)))]
+  if (wanted.length === 0) return new Map()
+  const supabase = await createServerSupabaseClient()
+  const { data, error } = await supabase.from('seniority_levels').select('id, name').in('id', wanted)
+  if (error) {
+    console.error('seniority level lookup failed', { code: (error as { code?: string }).code ?? null })
+    return new Map()
+  }
+  return new Map(((data ?? []) as { id: string; name: string }[]).map((r) => [r.id, r.name]))
+}
+
 export async function updateUserAllocations(input: UpdateAllocationsInput) {
-  const { targetUserId, targetName, newRole, newTeam, newDepartmentId, reason } = input
+  const { targetUserId, targetName, newRole, newTeam, newDepartmentId, newDesignation, newSeniorityLevelId, reason } =
+    input
 
   // The users screen's own gate, checked on both roles. A break-glass account
   // (src/lib/rbac/breakGlass.ts) passes too while the Super Admin switch is on,
@@ -229,7 +261,7 @@ export async function updateUserAllocations(input: UpdateAllocationsInput) {
   const roleChanged = normalizedCurrentRole !== newRole
   const teamChanged = normalizedCurrentTeam !== normalizedNewTeam
 
-  if (!roleChanged && !teamChanged) {
+  if (!roleChanged && !teamChanged && newDesignation === undefined && newSeniorityLevelId === undefined) {
     return { success: true, message: 'No allocation changes detected' }
   }
 
@@ -262,6 +294,47 @@ export async function updateUserAllocations(input: UpdateAllocationsInput) {
     usedBreakGlass = true
   }
 
+  // The job title and the seniority level. Same two roles as a team move, for
+  // the same reason: what someone does and how senior they are counted is
+  // P&C's, not the platform team's. Checked before anything is written.
+  const personFields: Record<string, unknown> = {}
+  const personDiffs: { field: string; label: string; from: string; to: string }[] = []
+  if (newDesignation !== undefined || newSeniorityLevelId !== undefined) {
+    const people = await guard('seniorityLevels')
+    if (!people.ok) return { success: false, error: people.error }
+
+    const current = await readEmployeeGeneralFields(admin, cleanTargetEmail, targetUserId)
+
+    if (newDesignation !== undefined) {
+      const next = typeof newDesignation === 'string' ? newDesignation.trim() || null : null
+      if (!current.available || next !== current.designation) {
+        personFields.designation = next
+        personDiffs.push({
+          field: 'designation',
+          label: 'Designation',
+          from: current.designation ?? 'None',
+          to: next ?? 'None',
+        })
+      }
+    }
+
+    if (newSeniorityLevelId !== undefined) {
+      const names = await seniorityLevelNames([newSeniorityLevelId, current.seniorityLevelId])
+      if (newSeniorityLevelId !== null && !names.has(newSeniorityLevelId)) {
+        return { success: false, error: 'That seniority level no longer exists. Reload the page and try again.' }
+      }
+      if (!current.available || newSeniorityLevelId !== current.seniorityLevelId) {
+        personFields.seniority_level_id = newSeniorityLevelId
+        personDiffs.push({
+          field: 'seniority_level',
+          label: 'Seniority level',
+          from: current.seniorityLevelId ? names.get(current.seniorityLevelId) ?? 'Unknown' : 'None',
+          to: newSeniorityLevelId ? names.get(newSeniorityLevelId)! : 'None',
+        })
+      }
+    }
+  }
+
   const diffs: { field: string; label: string; from: string; to: string }[] = []
   if (roleChanged) {
     diffs.push({
@@ -278,6 +351,11 @@ export async function updateUserAllocations(input: UpdateAllocationsInput) {
       from: normalizedCurrentTeam,
       to: normalizedNewTeam,
     })
+  }
+  diffs.push(...personDiffs)
+
+  if (diffs.length === 0) {
+    return { success: true, message: 'No allocation changes detected' }
   }
 
   // One id for this save, written into both audit records below so the
@@ -311,6 +389,7 @@ export async function updateUserAllocations(input: UpdateAllocationsInput) {
     employeeId: targetUserId,
     department: normalizedNewTeam,
     departmentId: movedDepartmentId,
+    fields: personFields,
   })
   const employeeSyncFailed = !synced.ok
 
