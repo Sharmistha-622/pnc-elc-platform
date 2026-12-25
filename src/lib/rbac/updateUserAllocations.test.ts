@@ -16,14 +16,29 @@ const state = vi.hoisted(() => ({
   employeeError: null as null | { message: string },
   guardOk: true,
   breakGlass: null as any,
+  departments: {} as Record<string, { id: string; name: string }>,
+  levels: {} as Record<string, { id: string; name: string }>,
+  /** What `employees` holds for the target today, as the action reads it. */
+  employeeFields: null as null | { designation: string | null; seniority_level_id: string | null },
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/rbac/getCurrentUserRole', () => ({ IMMUTABLE_SUPER_ADMIN_EMAILS: ['root@navgurukul.org'] }))
+const REFUSED = 'You do not have access to do that.'
+// `manageUsers` is the screen's gate and the tests drive it with `guardOk`.
+// `teamStructure` is the narrower one the action checks on its own before it
+// moves anyone by department id, so it answers from the caller's real role.
 vi.mock('@/lib/rbac/guard', () => ({
-  guard: vi.fn(async () =>
-    state.guardOk ? { ok: true, caller: state.caller } : { ok: false, error: 'You do not have access to do that.' }
-  ),
+  guard: vi.fn(async (allowed: unknown) => {
+    if (!state.guardOk) return { ok: false, error: REFUSED }
+    if (
+      (allowed === 'teamStructure' || allowed === 'seniorityLevels') &&
+      !['super_admin', 'pnc_admin'].includes(state.caller?.originalRole)
+    ) {
+      return { ok: false, error: REFUSED }
+    }
+    return { ok: true, caller: state.caller }
+  }),
 }))
 // The switch and the account list are read in breakGlassAccess; here a test
 // says directly whether the caller holds break-glass access.
@@ -38,13 +53,37 @@ vi.mock('@/lib/audit/service', () => ({
 }))
 
 function table(name: string) {
+  let lookupId: string | null = null
+  let selected = ''
+  let inIds: string[] = []
   const q: any = {
-    select: () => q,
+    select: (columns?: string) => {
+      selected = columns ?? ''
+      return q
+    },
     ilike: () => q,
-    eq: () => q,
-    in: () => q,
-    limit: async () => ({ data: [] }),
-    maybeSingle: async () => ({ data: null }),
+    eq: (_column: string, value: string) => {
+      lookupId = value
+      return q
+    },
+    in: (_column: string, values: string[]) => {
+      inIds = values
+      return q
+    },
+    // Only the read of the general fields answers with a row; the target
+    // lookup's own `.limit(1)` still finds nothing, as it always did.
+    limit: async () =>
+      name === 'employees' && selected.includes('designation') && state.employeeFields
+        ? { data: [state.employeeFields] }
+        : { data: [] },
+    maybeSingle: async () => ({
+      data:
+        name === 'departments' && lookupId
+          ? state.departments[lookupId] ?? null
+          : name === 'seniority_levels' && lookupId
+            ? state.levels[lookupId] ?? null
+            : null,
+    }),
     update: (payload: any) => {
       if (name === 'employees') state.employeeUpdates.push(payload)
       return q
@@ -53,7 +92,12 @@ function table(name: string) {
       state.audit.push(row)
       return { error: null }
     },
-    then: (resolve: any) => resolve({ data: null, error: name === 'employees' ? state.employeeError : null }),
+    then: (resolve: any) =>
+      resolve(
+        name === 'seniority_levels'
+          ? { data: inIds.map((id) => state.levels[id]).filter(Boolean), error: null }
+          : { data: null, error: name === 'employees' ? state.employeeError : null },
+      ),
   }
   return q
 }
@@ -106,6 +150,15 @@ beforeEach(() => {
   state.employeeError = null
   state.guardOk = true
   state.breakGlass = null
+  state.departments = {
+    'dept-growth': { id: 'dept-growth', name: 'Growth' },
+    'dept-alumni': { id: 'dept-alumni', name: 'Alumni Growth' },
+  }
+  state.levels = {
+    'level-lead': { id: 'level-lead', name: 'Lead' },
+    'level-senior': { id: 'level-senior', name: 'Senior' },
+  }
+  state.employeeFields = { designation: null, seniority_level_id: null }
   account(ids.root, ROOT, 'super_admin')
   account(ids.pnc, 'pnc@navgurukul.org', 'pnc_admin')
   account(ids.emp, 'emp@navgurukul.org', 'employee')
@@ -315,5 +368,196 @@ describe('updateUserAllocations, break-glass', () => {
     as(ids.root, 'super_admin')
     expect((await move(ids.emp, 'pnc_ops', 'None')).success).toBe(true)
     expect(state.audit[0].changed_data.break_glass).toBe(false)
+  })
+})
+
+// Part of issue #220: a sub-team is chosen by id, because only an id says
+// which team is meant. Sending one is `teamStructure` — narrower than the
+// `manageUsers` gate that opens the screen.
+describe('updateUserAllocations: moving someone into a team by id', () => {
+  const moveById = (targetUserId: string, newDepartmentId: string | null) =>
+    updateUserAllocations({
+      targetUserId,
+      targetEmail: '',
+      newRole: 'employee',
+      newDepartmentId,
+    })
+
+  it('moves the person, and writes the department id alongside the name', async () => {
+    as(ids.pnc, 'pnc_admin')
+    const res = await moveById(ids.emp, 'dept-alumni')
+    expect(res).toMatchObject({ success: true })
+    expect(state.employeeUpdates[0]).toMatchObject({
+      team: 'Alumni Growth',
+      department_id: 'dept-alumni',
+    })
+  })
+
+  it('records the move in the audit trail under the team names', async () => {
+    as(ids.root, 'super_admin')
+    state.users[ids.emp].user_metadata.team = 'Growth'
+    expect((await moveById(ids.emp, 'dept-alumni')).success).toBe(true)
+    expect(state.audit[0].changed_data.changes).toEqual([
+      { field: 'team', label: 'Team / Department', from: 'Growth', to: 'Alumni Growth' },
+    ])
+  })
+
+  it('refuses a Platform Admin, who may reach the screen but may not nest teams', async () => {
+    as(ids.plat, 'platform_admin')
+    expect(await moveById(ids.emp, 'dept-alumni')).toMatchObject({
+      success: false,
+      error: 'You do not have access to do that.',
+    })
+    expect(state.employeeUpdates).toEqual([])
+    expect(state.updatedAuth).toEqual([])
+  })
+
+  it('refuses a Fin Admin the same way', async () => {
+    as(ids.fin, 'fin_admin')
+    expect(await moveById(ids.emp, 'dept-alumni')).toMatchObject({ success: false })
+    expect(state.employeeUpdates).toEqual([])
+  })
+
+  it('refuses an emulated role that is wider than the real one', async () => {
+    as(ids.plat, 'platform_admin')
+    state.caller.role = 'pnc_admin'
+    expect(await moveById(ids.emp, 'dept-alumni')).toMatchObject({ success: false })
+    expect(state.employeeUpdates).toEqual([])
+  })
+
+  it('refuses a team that does not exist, and writes nothing', async () => {
+    as(ids.root, 'super_admin')
+    expect(await moveById(ids.emp, 'dept-gone')).toMatchObject({
+      success: false,
+      error: expect.stringContaining('no longer exists'),
+    })
+    expect(state.employeeUpdates).toEqual([])
+  })
+
+  it('takes someone out of every team when the id is null', async () => {
+    as(ids.root, 'super_admin')
+    state.users[ids.emp].user_metadata.team = 'Growth'
+    expect((await moveById(ids.emp, null)).success).toBe(true)
+    expect(state.employeeUpdates[0]).toMatchObject({ team: null, department_id: null })
+  })
+
+  it('leaves department_id alone when no id is sent', async () => {
+    as(ids.root, 'super_admin')
+    expect((await move(ids.emp, 'employee', 'Growth')).success).toBe(true)
+    expect(state.employeeUpdates[0]).not.toHaveProperty('department_id')
+  })
+})
+
+// Issue #251: the job title and the seniority level are set in the same save
+// as the role and the team, and by the same two roles.
+describe('updateUserAllocations: designation and seniority level', () => {
+  const setDetails = (
+    targetUserId: string,
+    details: { newDesignation?: string | null; newSeniorityLevelId?: string | null },
+  ) => updateUserAllocations({ targetUserId, targetEmail: '', newRole: 'employee', ...details })
+
+  it('sets a job title', async () => {
+    as(ids.pnc, 'pnc_admin')
+    expect((await setDetails(ids.emp, { newDesignation: '  Engineering Lead  ' })).success).toBe(true)
+    expect(state.employeeUpdates[0]).toMatchObject({ designation: 'Engineering Lead' })
+  })
+
+  it('clears a job title', async () => {
+    as(ids.pnc, 'pnc_admin')
+    state.employeeFields = { designation: 'Engineering Lead', seniority_level_id: null }
+    expect((await setDetails(ids.emp, { newDesignation: '   ' })).success).toBe(true)
+    expect(state.employeeUpdates[0]).toMatchObject({ designation: null })
+    expect(state.audit[0].changed_data.changes).toEqual([
+      { field: 'designation', label: 'Designation', from: 'Engineering Lead', to: 'None' },
+    ])
+  })
+
+  it('sets a level, and names it in the audit trail', async () => {
+    as(ids.root, 'super_admin')
+    state.employeeFields = { designation: null, seniority_level_id: 'level-senior' }
+    expect((await setDetails(ids.emp, { newSeniorityLevelId: 'level-lead' })).success).toBe(true)
+    expect(state.employeeUpdates[0]).toMatchObject({ seniority_level_id: 'level-lead' })
+    expect(state.audit[0].changed_data.changes).toEqual([
+      { field: 'seniority_level', label: 'Seniority level', from: 'Senior', to: 'Lead' },
+    ])
+  })
+
+  it('takes a level off someone', async () => {
+    as(ids.root, 'super_admin')
+    state.employeeFields = { designation: null, seniority_level_id: 'level-lead' }
+    expect((await setDetails(ids.emp, { newSeniorityLevelId: null })).success).toBe(true)
+    expect(state.employeeUpdates[0]).toMatchObject({ seniority_level_id: null })
+  })
+
+  it('refuses a level that does not exist, and writes nothing', async () => {
+    as(ids.root, 'super_admin')
+    expect(await setDetails(ids.emp, { newSeniorityLevelId: 'level-gone' })).toMatchObject({
+      success: false,
+      error: expect.stringContaining('no longer exists'),
+    })
+    expect(state.employeeUpdates).toEqual([])
+  })
+
+  it.each([
+    ['platform_admin', () => as(ids.plat, 'platform_admin')],
+    ['fin_admin', () => as(ids.fin, 'fin_admin')],
+  ])('refuses %s both fields, and writes nothing', async (_role, sign_in) => {
+    sign_in()
+    expect(await setDetails(ids.emp, { newDesignation: 'Engineering Lead' })).toMatchObject({ success: false })
+    expect(await setDetails(ids.emp, { newSeniorityLevelId: 'level-lead' })).toMatchObject({ success: false })
+    expect(state.employeeUpdates).toEqual([])
+    expect(state.updatedAuth).toEqual([])
+  })
+
+  it('refuses an emulated role that is wider than the real one', async () => {
+    as(ids.plat, 'platform_admin')
+    state.caller.role = 'pnc_admin'
+    expect(await setDetails(ids.emp, { newSeniorityLevelId: 'level-lead' })).toMatchObject({ success: false })
+    expect(state.employeeUpdates).toEqual([])
+  })
+
+  it('writes neither column when neither was sent', async () => {
+    as(ids.root, 'super_admin')
+    expect((await move(ids.emp, 'pnc_ops', 'None')).success).toBe(true)
+    expect(state.employeeUpdates[0]).not.toHaveProperty('designation')
+    expect(state.employeeUpdates[0]).not.toHaveProperty('seniority_level_id')
+  })
+
+  it('says nothing changed when the values sent are the ones already held', async () => {
+    as(ids.root, 'super_admin')
+    state.employeeFields = { designation: 'Engineering Lead', seniority_level_id: 'level-lead' }
+    const res = await setDetails(ids.emp, {
+      newDesignation: 'Engineering Lead',
+      newSeniorityLevelId: 'level-lead',
+    })
+    expect(res).toMatchObject({ success: true, message: 'No allocation changes detected' })
+    expect(state.employeeUpdates).toEqual([])
+  })
+
+  it('saves the role, the team, the title and the level in one write', async () => {
+    as(ids.root, 'super_admin')
+    state.users[ids.emp].user_metadata.team = 'Growth'
+    const res = await updateUserAllocations({
+      targetUserId: ids.emp,
+      targetEmail: '',
+      newRole: 'pnc_ops',
+      newDepartmentId: 'dept-alumni',
+      newDesignation: 'Alumni Relations Lead',
+      newSeniorityLevelId: 'level-lead',
+    })
+    expect(res.success).toBe(true)
+    expect(state.employeeUpdates).toHaveLength(1)
+    expect(state.employeeUpdates[0]).toMatchObject({
+      team: 'Alumni Growth',
+      department_id: 'dept-alumni',
+      designation: 'Alumni Relations Lead',
+      seniority_level_id: 'level-lead',
+    })
+    expect(state.audit[0].changed_data.changes.map((c: { field: string }) => c.field)).toEqual([
+      'role',
+      'team',
+      'designation',
+      'seniority_level',
+    ])
   })
 })

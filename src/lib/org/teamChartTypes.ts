@@ -30,6 +30,13 @@ export interface TeamChartData {
   stats: TeamTreeStats
   /** Whether rows link to `/employees/[id]/profile`. */
   canOpenProfiles: boolean
+  /**
+   * Whether this viewer may shape the organisation from the chart: the
+   * "+ Sub-team" control. `teamStructure` — Super Admin and PnC Admin — and
+   * only on the org chart, which is the structure view. Every write it leads
+   * to is checked again on the server; this only decides what is drawn.
+   */
+  canEditTeams: boolean
   /** Where this viewer's collapsed teams are remembered in the browser. */
   storageKey: string
   /** Shown above the chart when it is incomplete, e.g. before a migration. */

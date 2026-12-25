@@ -8,6 +8,7 @@ import { NO_TEAM_HUE, panelTint, teamHue } from '@/lib/org/teamPalette'
 import type { TeamNode } from '@/lib/org/teamTree'
 import { cn } from '@/lib/utils'
 
+import { AddSubTeamButton } from './AddSubTeamButton'
 import { BranchRow } from './BranchRow'
 import { BranchStem } from './BranchStem'
 import { PersonRow } from './PersonRow'
@@ -26,11 +27,13 @@ export const NO_TEAM_HUE_INDEX = -1
  * Collapsing hides everything under the header and spells out the count.
  */
 export const TeamBranch = ({ team }: { team: TeamNode }) => {
-  const { isCollapsed, setTeamOpen, matchedTeams, activeMatch } = useTeamChart()
+  const { isCollapsed, setTeamOpen, matchedTeams, activeMatch, canEditTeams } = useTeamChart()
   const hue = team.hueIndex < 0 ? NO_TEAM_HUE : teamHue(team.hueIndex)
   const isOpen = !isCollapsed(team.id)
   const isParent = team.children.length > 0
   const itemId = chartItemId('team', team.id)
+  // "No team" is not a department, so nothing can be nested under it.
+  const mayAddSubTeam = canEditTeams && team.hueIndex >= 0
   const headingId = `team-chart-heading-${team.id}`
 
   return (
@@ -40,7 +43,7 @@ export const TeamBranch = ({ team }: { team: TeamNode }) => {
         className={cn('rounded-xl border p-3', panelTint(hue, team.depth), hue.border, isParent ? 'min-w-80' : 'w-72')}
       >
         <div className="flex items-center gap-2">
-          {isParent ? <span className="size-8 shrink-0" aria-hidden="true" /> : null}
+          {isParent ? <span className={cn('shrink-0', mayAddSubTeam ? 'size-16' : 'size-8')} aria-hidden="true" /> : null}
           <div className={cn('flex min-w-0 flex-1 items-center gap-2', isParent && 'justify-center')}>
             <h3
               id={headingId}
@@ -57,6 +60,7 @@ export const TeamBranch = ({ team }: { team: TeamNode }) => {
             </h3>
             <TeamCountPill count={team.headcount} hue={hue} isCollapsed={!isOpen} />
           </div>
+          {mayAddSubTeam ? <AddSubTeamButton parent={team} className={hue.header} /> : null}
           <CollapsibleTrigger asChild>
             <Button
               variant="ghost"

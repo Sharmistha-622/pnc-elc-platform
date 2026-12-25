@@ -5,7 +5,42 @@ import {
   createDepartment,
   updateDepartment,
   toggleArchiveDepartment,
+  pickDepartmentUpdates,
 } from '@/lib/departments/service';
+import { MOVE_REFUSALS, validateTeamParent, type TeamRecord } from '@/lib/org/teamTree';
+
+// ============================================================================
+// The departments lookup list, and the shape of the organisation.
+// ----------------------------------------------------------------------------
+// Reading is open to staff (`/api/departments` is mapped to `self`): every
+// form in the app offers the list. Writing is `masterData` — a department's
+// name, description and archived flag are lookup data that Platform Admin
+// maintains.
+//
+// `parent_id` is not lookup data. Nesting one team inside another changes who
+// sits where in the organisation, so it is `teamStructure`: Super Admin and
+// PnC Admin only, checked here before anything is written, and held again by
+// `departments_parent_roles` in the database. Only the fields named in
+// `pickDepartmentUpdates` ever reach the table: the handler used to spread the
+// whole request body, which let any `masterData` role set `parent_id`.
+// ============================================================================
+
+/** Every department, as the tree validator reads them. */
+async function teamRecords(): Promise<TeamRecord[]> {
+  const departments = await getDepartments(true);
+  return departments.map((d) => ({ id: d.id, name: d.name, parentId: d.parent_id ?? null }));
+}
+
+/**
+ * The refusal for a proposed parent, or null when it is allowed. Also refuses
+ * a value that is not a string, so `parent_id: {}` cannot reach the table.
+ */
+async function parentRefusal(teamId: string | null, parentId: unknown): Promise<string | null> {
+  if (parentId === null || parentId === undefined) return null;
+  if (typeof parentId !== 'string' || !parentId.trim()) return 'That parent team is not valid.';
+  const refusal = validateTeamParent(await teamRecords(), teamId, parentId);
+  return refusal ? MOVE_REFUSALS[refusal] : null;
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -28,15 +63,28 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    if (!body.name || !body.name.trim()) {
+    if (!body.name || typeof body.name !== 'string' || !body.name.trim()) {
       return NextResponse.json(
         { success: false, error: 'Department name is required' },
         { status: 400 }
       );
     }
 
+    // A sub-team is a department with a parent, so creating one is a change to
+    // the shape of the organisation, not to a lookup list.
+    const wantsParent = body.parent_id !== null && body.parent_id !== undefined;
+    if (wantsParent) {
+      const nesting = await guard('teamStructure');
+      if (!nesting.ok) {
+        return NextResponse.json({ success: false, error: nesting.error }, { status: 403 });
+      }
+      const refusal = await parentRefusal(null, body.parent_id);
+      if (refusal) return NextResponse.json({ success: false, error: refusal }, { status: 400 });
+    }
+
     const newDepartment = await createDepartment({
       name: body.name.trim(),
+      parent_id: wantsParent ? String(body.parent_id) : null,
       head_of_department_id: body.head_of_department_id || null,
       head_of_department_name: body.head_of_department_name || null,
       description: body.description || null,
@@ -57,9 +105,9 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { id, action, ...updates } = body;
+    const { id, action } = body;
 
-    if (!id) {
+    if (!id || typeof id !== 'string') {
       return NextResponse.json(
         { success: false, error: 'Department ID is required' },
         { status: 400 }
@@ -69,6 +117,32 @@ export async function PATCH(req: NextRequest) {
     if (action === 'toggle_archive') {
       const updated = await toggleArchiveDepartment(id, Boolean(body.is_archived));
       return NextResponse.json({ success: true, data: updated });
+    }
+
+    const updates = pickDepartmentUpdates(body);
+
+    if ('parent_id' in updates) {
+      const nesting = await guard('teamStructure');
+      if (!nesting.ok) {
+        return NextResponse.json({ success: false, error: nesting.error }, { status: 403 });
+      }
+      const refusal = await parentRefusal(id, updates.parent_id);
+      if (refusal) return NextResponse.json({ success: false, error: refusal }, { status: 400 });
+    }
+
+    if ('name' in updates) {
+      const name = typeof updates.name === 'string' ? updates.name.trim() : '';
+      if (!name) {
+        return NextResponse.json(
+          { success: false, error: 'Department name is required' },
+          { status: 400 }
+        );
+      }
+      updates.name = name;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return NextResponse.json({ success: false, error: 'Nothing to update' }, { status: 400 });
     }
 
     const updated = await updateDepartment(id, updates);

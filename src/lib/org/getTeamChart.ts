@@ -1,6 +1,6 @@
 import { getSafeAvatarUrl } from '@/lib/avatar'
 import { getCurrentEmployee } from '@/lib/forms/currentEmployee'
-import { guard } from '@/lib/rbac/guard'
+import { guard, passes } from '@/lib/rbac/guard'
 import { canAccessRoute } from '@/lib/role-constants'
 import { createAdminSupabaseClient } from '@/lib/supabase/admin'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
@@ -220,6 +220,9 @@ export const getMyTeamChart = async (): Promise<TeamChartResult> => {
       tree,
       stats: treeStats(tree, 1),
       canOpenProfiles: canAccessRoute(gate.caller.role, '/employees/x/profile'),
+      // My team is the reporting line, not the shape of the organisation.
+      // Sub-teams are created and moved from the org chart.
+      canEditTeams: false,
       storageKey: `team-chart:my-team:${gate.caller.userId}`,
       notice,
     },
@@ -230,6 +233,11 @@ export const getMyTeamChart = async (): Promise<TeamChartResult> => {
 export const getOrgChart = async (feature: 'orgChart' | 'employees' = 'orgChart'): Promise<TeamChartResult> => {
   const gate = await guard(feature)
   if (!gate.ok) return { ok: false, error: gate.error }
+
+  // Shaping the organisation is narrower than reading the chart: the same
+  // two roles the departments API checks, decided from the resolution we
+  // already have rather than a second lookup.
+  const canEditTeams = passes(gate.caller, 'teamStructure')
 
   const supabase = await createServerSupabaseClient()
   const [loaded, types, orgName] = await Promise.all([
@@ -269,9 +277,12 @@ export const getOrgChart = async (feature: 'orgChart' | 'employees' = 'orgChart'
     }))
     .sort((a, b) => a.person.name.localeCompare(b.person.name, undefined, { sensitivity: 'base' }))
 
+  // An editable chart keeps empty teams: a sub-team just created has nobody
+  // in it yet, and one that is not drawn cannot be filled.
   const tree = buildTeamTree(
     teams,
     rows.filter((r) => !leaderIds.has(r.id)).map((r) => toPerson(r, typeNames, avatars)),
+    { includeEmpty: canEditTeams },
   )
   const configuredName = (orgName.data as { value?: unknown } | null)?.value
 
@@ -283,6 +294,7 @@ export const getOrgChart = async (feature: 'orgChart' | 'employees' = 'orgChart'
       tree,
       stats: treeStats(tree, leaders.length),
       canOpenProfiles: canAccessRoute(gate.caller.role, '/employees/x/profile'),
+      canEditTeams,
       storageKey: `team-chart:org:${gate.caller.userId}`,
       notice,
     },

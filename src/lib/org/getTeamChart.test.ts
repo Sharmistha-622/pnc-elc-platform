@@ -77,7 +77,10 @@ const fakeDb = (isMigrated: boolean) => {
 
 let isMigrated = true
 
-vi.mock('@/lib/rbac/guard', () => ({
+vi.mock('@/lib/rbac/guard', async (importOriginal) => ({
+  // `passes` is the real one: the chart decides whether to draw the
+  // "+ Sub-team" control from it, and a stub would assert nothing.
+  ...(await importOriginal<typeof import('@/lib/rbac/guard')>()),
   guard: vi.fn(async () => ({ ok: true, caller: { userId: 'u-1', role: 'super_admin', originalRole: 'super_admin' } })),
 }))
 vi.mock('@/lib/forms/currentEmployee', () => ({

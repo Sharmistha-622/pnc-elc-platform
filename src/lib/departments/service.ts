@@ -141,70 +141,99 @@ export async function getDepartments(includeArchived: boolean = true): Promise<D
     : memoryDepartments.filter((d) => !d.is_archived);
 }
 
-export async function createDepartment(input: CreateDepartmentInput): Promise<Department> {
-  const newDept: Department = {
-    id: `dept-${Date.now()}`,
-    name: input.name.trim(),
-    head_of_department_id: input.head_of_department_id || null,
-    head_of_department_name: input.head_of_department_name || null,
-    description: input.description || null,
-    is_archived: false,
-    employee_count: 0,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  };
+/**
+ * Why a write to `departments` was refused, in words the person editing can
+ * act on. Anything unrecognised keeps its own message, so a new database rule
+ * is never swallowed.
+ *
+ * `23505` is the unique index on `name`; `23514` is the check violation the
+ * tree trigger raises for a cycle or a fifth level, and the one
+ * `departments_parent_roles` raises for a role that may not nest teams.
+ */
+function writeRefusal(error: { code?: string; message?: string }, name?: string): string {
+  if (error.code === '23505') {
+    return name ? `A team called "${name}" already exists.` : 'A team with that name already exists.';
+  }
+  if (error.code === '23514' && error.message) return error.message;
+  if (error.code === '42501') return 'You do not have access to do that.';
+  return error.message || 'The team could not be saved.';
+}
 
-  try {
-    const supabase = await createServerSupabaseClient();
-    const { data, error } = await supabase.from('departments').insert(newDept).select().single();
-    if (!error && data) {
-      memoryDepartments = [data as Department, ...memoryDepartments];
-      return data as Department;
-    }
-  } catch (err) {
-    // Fall back to memory
+/**
+ * Creates a department, or a sub-team when `parent_id` is set.
+ *
+ * Only the columns the table actually has are sent: the id, the timestamps
+ * and the headcount are the database's to decide. Writes are not allowed to
+ * fall back to the in-memory list the way reads do — a sub-team that exists
+ * only in one server's memory is worse than a refusal, because the chart
+ * would show it and the next request would not.
+ */
+export async function createDepartment(input: CreateDepartmentInput): Promise<Department> {
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await supabase
+    .from('departments')
+    .insert({
+      name: input.name.trim(),
+      parent_id: input.parent_id ?? null,
+      head_of_department_id: input.head_of_department_id || null,
+      head_of_department_name: input.head_of_department_name || null,
+      description: input.description || null,
+    })
+    .select()
+    .single();
+
+  if (error || !data) {
+    console.error('department create failed', { code: (error as { code?: string } | null)?.code ?? null });
+    throw new Error(writeRefusal(error ?? {}, input.name.trim()));
   }
 
-  memoryDepartments = [newDept, ...memoryDepartments];
-  return newDept;
+  memoryDepartments = [data as Department, ...memoryDepartments];
+  return data as Department;
+}
+
+/** Fields a caller may change. Anything else in a request body is dropped. */
+const UPDATABLE_FIELDS = [
+  'name',
+  'parent_id',
+  'head_of_department_id',
+  'head_of_department_name',
+  'description',
+  'is_archived',
+] as const;
+
+/**
+ * Keeps only the fields of `UpdateDepartmentInput` that are present, so a
+ * request body cannot carry an extra column through to the table. `parent_id`
+ * is listed here, but who may send it is decided before this is called
+ * (`teamStructure` in the route handler).
+ */
+export function pickDepartmentUpdates(body: Record<string, unknown>): UpdateDepartmentInput {
+  const updates: Record<string, unknown> = {};
+  for (const field of UPDATABLE_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(body, field)) updates[field] = body[field];
+  }
+  return updates as UpdateDepartmentInput;
 }
 
 export async function updateDepartment(
   id: string,
   updates: UpdateDepartmentInput
 ): Promise<Department | null> {
-  const updatedFields = {
-    ...updates,
-    updated_at: new Date().toISOString(),
-  };
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await supabase
+    .from('departments')
+    .update({ ...updates, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .select()
+    .single();
 
-  try {
-    const supabase = await createServerSupabaseClient();
-    const { data, error } = await supabase
-      .from('departments')
-      .update(updatedFields)
-      .eq('id', id)
-      .select()
-      .single();
-
-    if (!error && data) {
-      memoryDepartments = memoryDepartments.map((d) => (d.id === id ? (data as Department) : d));
-      return data as Department;
-    }
-  } catch (err) {
-    // Fall back to memory
+  if (error || !data) {
+    console.error('department update failed', { code: (error as { code?: string } | null)?.code ?? null });
+    throw new Error(writeRefusal(error ?? {}, typeof updates.name === 'string' ? updates.name : undefined));
   }
 
-  const idx = memoryDepartments.findIndex((d) => d.id === id);
-  if (idx !== -1) {
-    memoryDepartments[idx] = {
-      ...memoryDepartments[idx],
-      ...updatedFields,
-    };
-    return memoryDepartments[idx];
-  }
-
-  return null;
+  memoryDepartments = memoryDepartments.map((d) => (d.id === id ? (data as Department) : d));
+  return data as Department;
 }
 
 export async function toggleArchiveDepartment(id: string, is_archived: boolean): Promise<Department | null> {

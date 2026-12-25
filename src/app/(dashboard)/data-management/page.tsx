@@ -14,6 +14,7 @@ import {
   Building2,
   MapPin,
   Briefcase,
+  Layers,
 } from 'lucide-react';
 import { PageBanner } from '@/components/shared/page-banner';
 import { Card, CardTitle, CardDescription } from '@/components/ui/card';
@@ -59,6 +60,18 @@ const DATA_MANAGEMENT_CATEGORIES = [
         badgeStyle: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900/50',
         hoverBorder: 'hover:border-amber-500/40',
         arrowHover: 'group-hover:text-amber-700 dark:group-hover:text-amber-400',
+      },
+      {
+        href: '/data-management/seniority-levels',
+        label: 'Seniority Levels',
+        description: 'Maintain how senior a role is, most senior first. Not a pay band.',
+        icon: Layers,
+        badge: 'P&C Admin',
+        gradient: 'from-sky-500/10 via-cyan-500/5 to-transparent',
+        iconBg: 'bg-sky-500/10 text-sky-700 dark:text-sky-400 group-hover:bg-sky-700 group-hover:text-white border-sky-500/20',
+        badgeStyle: 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-900/50',
+        hoverBorder: 'hover:border-sky-500/40',
+        arrowHover: 'group-hover:text-sky-700 dark:group-hover:text-sky-400',
       },
     ],
   },

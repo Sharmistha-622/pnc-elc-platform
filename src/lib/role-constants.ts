@@ -113,6 +113,8 @@ export type Feature =
   | "reports"
   | "dataManagement"
   | "masterData"
+  | "teamStructure"
+  | "seniorityLevels"
   | "platformConfig"
   | "manageUsers"
   | "privacy"
@@ -222,6 +224,27 @@ export const FEATURE_ACCESS: Record<Feature, UserRole[]> = {
   // Matches the "data management writes" policy in 202610241000_lockdown_rls.sql.
   // No route of its own; the lookup APIs' POST and PATCH check it.
   masterData: ["super_admin", "pnc_admin", "platform_admin"],
+  // Shaping the organisation itself: creating a sub-team, and moving a person
+  // from one team to another. Narrower than `masterData` on purpose — Platform
+  // Admin maintains the lookup lists (a department's name, description and
+  // archived flag) but does not decide who reports into which part of the
+  // organisation, which is the people side of the house. The two roles here
+  // are the ones the matrix gives `general: edit` across the organisation.
+  // No route of its own: the departments API and the allocation action check
+  // it, and `departments_parent_roles` in 202612251000_team_structure_writes.sql
+  // holds the same line in the database for `departments.parent_id`.
+  teamStructure: ["super_admin", "pnc_admin"],
+  // The seniority levels: the list itself, and the level and designation on
+  // a person. Not `masterData`, although it is a lookup list: departments,
+  // campuses and employment types are reference data the platform team
+  // maintains, while how senior someone is counted — and what their job title
+  // says — is the people side of the house. Matches the "people roles write"
+  // policy on `seniority_levels` in 202612251100_seniority_levels.sql.
+  // Reading the list is open to all staff, through `/api/seniority-levels`.
+  //
+  // An org seniority level, for decision rights. NOT a pay band: nothing
+  // salary-linked is held in core.
+  seniorityLevels: ["super_admin", "pnc_admin"],
   // Confirmation windows, appraisal cycles and peer-feedback rules are P&C's
   // own process, so PnC Admin reaches the screen. They reach it READ-ONLY:
   // `ROLES.pnc_admin.access.config` is `view`, and the settings server actions
@@ -333,6 +356,9 @@ const ROUTE_FEATURE: [string, Feature][] = [
   ["/api/campuses", "self"],
   ["/api/locations", "self"],
   ["/api/employment-types", "self"],
+  // The seniority levels. Read by every staff screen that shows how senior a
+  // colleague is; its POST and PATCH check `seniorityLevels` themselves.
+  ["/api/seniority-levels", "self"],
   // Asset allocation for a joiner, called from the onboarding screens.
   ["/api/integrations", "onboarding"],
 

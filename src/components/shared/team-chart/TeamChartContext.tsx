@@ -12,6 +12,8 @@ export interface TeamChartState {
   /** The match the search last scrolled to (`p:<id>` or `t:<id>`). */
   activeMatch: string | null
   canOpenProfiles: boolean
+  /** Whether to draw the "+ Sub-team" control on team headers. */
+  canEditTeams: boolean
 }
 
 const TeamChartContext = createContext<TeamChartState | null>(null)
