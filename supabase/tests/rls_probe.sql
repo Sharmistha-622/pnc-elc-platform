@@ -24,6 +24,10 @@ insert into public.employees (id, name, email, employee_type, joining_date, stat
   -- G has left: their record is exited; their account still carries a stored role.
   ('00000000-0000-0000-0000-00000000000d', 'G Gone',    'g@navgurukul.org', 'fte', '2024-01-01', 'exited', null, false);
 
+-- One seniority level, so "allow" can mean "sees at least one row".
+insert into public.seniority_levels (name, rank, description)
+  values ('Probe Level', 1, 'probe');
+
 insert into public.employee_profiles (employee_id, contact_number, id_proof_number)
   values ('00000000-0000-0000-0000-00000000000b', '+91 90000 00000', 'ID-NUMBER-R');
 
@@ -173,6 +177,9 @@ insert into pg_temp.expectations values
   ('employees',              '{"employee (R)","peer (X)","manager (M)",pnc_ops,pnc_admin,fin_admin,fin_ops,exec_view,platform_admin,platform_ops,super_admin}'),
   -- The directory: colleagues' names for all staff, not the internet and not outsiders.
   ('directory',              '{"stale token","employee (R)","peer (X)","manager (M)",pnc_ops,pnc_admin,fin_admin,fin_ops,exec_view,platform_admin,platform_ops,super_admin}'),
+  -- The seniority levels: every staff member reads the list, because every
+  -- chart and picker shows it. Not the internet, and not an outsider.
+  ('seniority_levels',       '{"stale token","employee (R)","peer (X)","manager (M)",pnc_ops,pnc_admin,fin_admin,fin_ops,exec_view,platform_admin,platform_ops,super_admin}'),
   -- Identity: the person, and identity: edit roles. Not their manager, not
   -- Finance, not leadership, not the platform team.
   ('employee_profiles',      '{"employee (R)",pnc_ops,pnc_admin,super_admin}'),
@@ -487,6 +494,68 @@ begin
         case when probe.may then 'may nest teams' else 'refused' end, 0);
     end if;
   end loop;
+end $$;
+reset role;
+do $$ begin perform set_config('request.jwt.claims', '', false); end $$;
+
+-- Maintaining the seniority levels is Super Admin and PnC Admin only
+-- ("people roles write"). Platform Admin maintains the other lookup lists
+-- and is refused this one: how senior someone is counted is P&C's.
+do $$
+declare
+  probe record;
+  refused boolean;
+begin
+  for probe in
+    select * from (values
+      ('platform_admin', 'plat@navgurukul.org', false),
+      ('platform_ops',   'plops@navgurukul.org', false),
+      ('pnc_ops',        'ops@navgurukul.org',  false),
+      ('fin_admin',      'fa@navgurukul.org',   false),
+      ('employee (R)',   'r@navgurukul.org',    false),
+      ('pnc_admin',      'pa@navgurukul.org',   true),
+      ('super_admin',    'sa@navgurukul.org',   true)
+    ) as t(persona, email, may)
+  loop
+    perform set_config('request.jwt.claims', pg_temp.claims(probe.email), false);
+    execute 'set role authenticated';
+    refused := false;
+    begin
+      update public.seniority_levels set description = 'changed by ' || probe.persona
+       where name = 'Probe Level';
+      if not found then refused := true; end if;
+    exception when insufficient_privilege then
+      refused := true;
+    end;
+    execute 'reset role';
+
+    if refused = probe.may then
+      insert into pg_temp.failures values (
+        probe.persona, 'seniority_levels (write)',
+        case when probe.may then 'may maintain the list' else 'refused' end, 0);
+    end if;
+  end loop;
+end $$;
+reset role;
+do $$ begin perform set_config('request.jwt.claims', '', false); end $$;
+
+-- Nobody but those two can add a level either, and nobody at all can insert
+-- one without a session.
+do $$
+declare refused boolean := false;
+begin
+  perform set_config('request.jwt.claims', pg_temp.claims('plat@navgurukul.org'), false);
+  execute 'set role authenticated';
+  begin
+    insert into public.seniority_levels (name, rank) values ('Platform Admin Level', 99);
+    if not found then refused := true; end if;
+  exception when insufficient_privilege then
+    refused := true;
+  end;
+  execute 'reset role';
+  if not refused then
+    insert into pg_temp.failures values ('platform_admin', 'seniority_levels (insert)', 'refused', 1);
+  end if;
 end $$;
 reset role;
 do $$ begin perform set_config('request.jwt.claims', '', false); end $$;
