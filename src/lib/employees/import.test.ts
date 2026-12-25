@@ -36,7 +36,14 @@ function ctx(existing: ExistingEmployee[] = []): ImportContext {
       { id: 't-fte', code: 'fte', name: 'Full-Time Employee (FTE)' },
       { id: 't-intern', code: 'intern', name: 'Intern' },
     ],
-    departments: ['CEO Office', 'Finance'],
+    // "Alumni Growth" is a sub-team of CEO Office. The import sees a
+    // department row like any other, which is the point.
+    departments: ['CEO Office', 'Finance', 'Alumni Growth'],
+    seniorityLevels: [
+      { id: 'lvl-lead', name: 'Lead' },
+      { id: 'lvl-associate', name: 'Associate' },
+    ],
+    supportsPersonDetails: true,
     allowedDomains: ['navgurukul.org'],
   }
 }
@@ -240,7 +247,7 @@ describe('planEmployeeImport: flags what is missing', () => {
     const p = planEmployeeImport('email,name,employee_type\na@navgurukul.org,A,fte', ctx())
     expect(p.fileWarnings).toEqual([
       'Missing columns: joining_date, is_alumni. Everyone new needs them, so new people in this file cannot be added.',
-      'Not in this file, so left as they are: employee_code, manager_email, team, status, confirmation_date, conversion_date.',
+      'Not in this file, so left as they are: employee_code, manager_email, team, designation, seniority_level, status, confirmation_date, conversion_date.',
     ])
     expect(planEmployeeImport(IMPORT_TEMPLATE_CSV, ctx()).fileWarnings).toEqual([])
   })
