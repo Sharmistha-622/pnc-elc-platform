@@ -1,5 +1,21 @@
 [
   {
+    "version": "2.28.00",
+    "date": "2026-12-25",
+    "title": "Add ordered seniority levels and employee import columns",
+    "type": "minor",
+    "changes": [
+      {
+        "category": "Features",
+        "description": "Add an ordered list of seniority levels and assign a seniority level to each employee."
+      },
+      {
+        "category": "Features",
+        "description": "Add designation and seniority level columns to the employee import."
+      }
+    ]
+  },
+  {
     "version": "2.27.00",
     "date": "2026-12-25",
     "title": "Add pan/zoom canvas and toolbar controls to TeamChart",
