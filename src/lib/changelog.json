@@ -1,5 +1,21 @@
 [
   {
+    "version": "2.30.00",
+    "date": "2026-12-25",
+    "title": "Read-only org-directory MCP server and OAuth consent (#258)",
+    "type": "minor",
+    "changes": [
+      {
+        "category": "Features",
+        "description": "Added a read-only org-directory MCP endpoint (`/api/mcp`), OAuth Protected Resource Metadata discovery, and the `/oauth/consent` approval screen for connecting Claude to the staff directory."
+      },
+      {
+        "category": "Security",
+        "description": "Scoped OAuth 2.1 client tokens (`client_id`) to read-only directory views in RLS and added per-employee fixed-window rate limiting on `/api/mcp`."
+      }
+    ]
+  },
+  {
     "version": "2.29.00",
     "date": "2026-12-25",
     "title": "Show colleague work email to all staff members (#256)",
