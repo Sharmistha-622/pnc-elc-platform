@@ -1,5 +1,21 @@
 [
   {
+    "version": "2.26.00",
+    "date": "2026-12-25",
+    "title": "Sender accounts in code, credentials only from env",
+    "type": "minor",
+    "changes": [
+      {
+        "category": "Improvements",
+        "description": "Platform emails fall back automatically to backup mailboxes, and PnC is alerted when a backup sends."
+      },
+      {
+        "category": "Security",
+        "description": "Email sender credentials are read only from server environment settings. Fixes #248 Fixes #247"
+      }
+    ]
+  },
+  {
     "version": "2.25.00",
     "date": "2026-11-16",
     "title": "Seal review form answers and decision notes on cycle close (#101, #173)",
