@@ -23,16 +23,16 @@ import type { TeamChartLeader, TeamChartResult } from './teamChartTypes'
 //
 //   My team (`getMyTeamChart`): the viewer and everyone below them in the
 //   reporting line, at any depth. Read from `public.directory`, which every
-//   staff session may read; it shows a colleague's email only to themselves,
-//   their manager and their direct reports, so indirect reports come back
-//   with no email, and so no photo (photos are matched by email).
+//   staff session may read and which carries a work email on every row it
+//   returns (21 Dec 2026, 202612251200_directory_work_email.sql). Photos are
+//   matched by email, so an indirect report now has one too.
 //
 //   Org chart (`getOrgChart`): everyone active, for Super Admin and PnC Admin.
 //   Read from `employees`, which RLS opens to those roles in full.
 //
 // Each is a handful of queries in parallel (people, departments, employment
 // types), never one per team. Only general data leaves the server: name,
-// designation, team, work email when allowed, and photo.
+// designation, team, work email and photo.
 //
 // Until migration 202611111500_team_tree is applied to a database, the
 // columns it adds (`department_id`, `designation`, `departments.parent_id`)
@@ -133,7 +133,7 @@ const toPerson = (row: PersonRow, typeNames: Map<string, string>, avatars: Map<s
 })
 
 /**
- * Photos for the people whose email the caller may already see. Account
+ * Photos for the people the caller may already see an email for. Account
  * metadata is read with the service-role client, after the caller's guard,
  * and only the photo URL of a listed email is kept.
  */
@@ -162,7 +162,8 @@ const avatarsFor = async (emails: (string | null)[]): Promise<Map<string, string
 
 /**
  * The viewer's team chart: everyone below them in the reporting line, placed
- * in their teams. Indirect reports carry no email (the directory's rule).
+ * in their teams, each with their work email (the directory's rule since
+ * 21 Dec 2026).
  */
 export const getMyTeamChart = async (): Promise<TeamChartResult> => {
   const gate = await guard('myTeam')
