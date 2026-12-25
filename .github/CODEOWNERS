@@ -29,6 +29,8 @@
 # Every route handler: each one is reachable directly, not just from a screen.
 /src/app/api/                      @Nitinsudarshan @Sharmistha-622 @nitinng
 /src/app/auth/                     @Nitinsudarshan @Sharmistha-622 @nitinng
+/src/app/oauth/                    @Nitinsudarshan @Sharmistha-622 @nitinng
+/src/app/.well-known/              @Nitinsudarshan @Sharmistha-622 @nitinng
 
 # Every server action: a 'use server' file exports functions the browser can
 # call directly, with any arguments (REVIEW.md §1). Files under a directory

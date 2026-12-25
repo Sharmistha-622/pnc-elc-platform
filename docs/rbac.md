@@ -183,19 +183,26 @@ server; the one part it cannot supply is who may say yes, and that is
 | Feature | Roles | Reaches |
 |---|---|---|
 | `connectorConsent` | every staff role | The consent screen. It is mapped only so an unmapped page does not fail open: `canAccessRoute` admits any session to a page with no entry, and a candidate or pre-joiner holds a real session through the token portal |
+| `myTeam` (`/api/mcp`) | every staff role | The read-only org-directory MCP endpoint. Bearer-token authenticated only (never cookies), restricted to `@navgurukul.org` accounts with an `active` employee record, and rate-limited per employee |
 
-The screen itself adds the check the route cannot make: **the person must have
-an active employee record**. Someone who has left, or who was never in the
-directory, is refused — approving mints a token that acts as them.
+The screen and `/api/mcp` both add the check the route map cannot make: **the
+person must have an active employee record**. Someone who has left, or who was
+never in the directory, is refused — approving mints a token that acts as them,
+and calling a tool reads the directory as them.
 
-**What that token reaches.** A token Supabase issues is an ordinary session
-token for the whole core project, bounded only by that person's own RLS. It
-is *not* a token scoped to the directory. The connector's own code only ever
-queries `public.directory`, and a test holds it there, but that is a property
-of the code and not of the token. The consent screen says so in those words,
-and `consent-access.test.ts` fails if the wording is softened. Marking
-connector tokens so that RLS refuses them outside the directory is tracked in
-#258.
+**What that token reaches.** Two layers keep the connector to the directory:
+
+1. **In code (Layer 1):** `/api/mcp` queries only `public.directory` and
+   `public.departments`, passes every person through `toDirectoryPerson()`, and
+   has no import path to the service-role client or `src/lib/vault/`.
+2. **In the database (Layer 2):** `202612251300_mcp_rate_limit_and_oauth_rls.sql`
+   places `as restrictive` RLS policies on every non-directory table (and
+   write-refusal policies on `departments` and `seniority_levels`) whenever
+   `auth.jwt() ->> 'client_id'` is present, so an OAuth-issued token cannot read
+   profiles, documents, letters, reviews, offboarding, audit logs or privacy
+   cases even outside `/api/mcp`. The consent screen keeps its conservative
+   warning (`CONSENT_SCOPE_NOTICE`, pinned by `consent-access.test.ts`) until
+   that migration is applied and verified on core.
 
 ## Granting
 

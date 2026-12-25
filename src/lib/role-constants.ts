@@ -316,6 +316,9 @@ const ROUTE_FEATURE: [string, Feature][] = [
   ["/feedback", "self"],
 
   ["/my-team", "myTeam"],
+  // Read-only org-directory MCP connector (#258): bearer-authenticated staff
+  // only; active employee status is checked in the handler and rate-limit RPC.
+  ["/api/mcp", "myTeam"],
   ["/oauth/consent", "connectorConsent"],
   ["/org-chart", "orgChart"],
 

@@ -77,7 +77,7 @@ left doesn't appear, and asking about them gets "no match" rather than
 
 1. In Claude, open your organisation's settings → **Connectors**
 2. Choose **Add custom connector**
-3. Give it a name — *ELC Org Directory* — and paste the server address
+3. Give it a name — *ELC Org Directory* — and paste the server address (`https://<elc-domain>/api/mcp`)
 4. Make it available to the organisation
 5. Connect it yourself once, to check the sign-in works
 
