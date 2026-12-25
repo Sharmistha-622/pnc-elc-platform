@@ -115,6 +115,7 @@ export type Feature =
   | "masterData"
   | "teamStructure"
   | "seniorityLevels"
+  | "connectorConsent"
   | "platformConfig"
   | "manageUsers"
   | "privacy"
@@ -245,6 +246,14 @@ export const FEATURE_ACCESS: Record<Feature, UserRole[]> = {
   // An org seniority level, for decision rights. NOT a pay band: nothing
   // salary-linked is held in core.
   seniorityLevels: ["super_admin", "pnc_admin"],
+  // The OAuth consent screen (`/oauth/consent`), where a person approves an
+  // external client — Claude's org-directory connector — to act as them.
+  // Every staff role, because every staff member may connect it; the screen
+  // itself refuses anyone whose employee record is not active. It is mapped
+  // ONLY so that an unmapped page does not fail open: `canAccessRoute` lets
+  // any session reach a page with no entry, and a candidate holding a portal
+  // session must never reach the screen that mints a token.
+  connectorConsent: STAFF,
   // Confirmation windows, appraisal cycles and peer-feedback rules are P&C's
   // own process, so PnC Admin reaches the screen. They reach it READ-ONLY:
   // `ROLES.pnc_admin.access.config` is `view`, and the settings server actions
@@ -307,6 +316,7 @@ const ROUTE_FEATURE: [string, Feature][] = [
   ["/feedback", "self"],
 
   ["/my-team", "myTeam"],
+  ["/oauth/consent", "connectorConsent"],
   ["/org-chart", "orgChart"],
 
   ["/employees", "employees"],

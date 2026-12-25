@@ -173,6 +173,30 @@ and employment types are reference data the platform team maintains; how
 senior someone is counted, and what their job title says, is P&C's. Platform
 Admin and Platform Ops reach the screen read-only, through `dataManagement`.
 
+## Connecting an outside application
+
+ELC can be the sign-in for an external client — at present only Claude's
+read-only org-directory connector (#258). Supabase Auth is the authorization
+server; the one part it cannot supply is who may say yes, and that is
+`/oauth/consent`.
+
+| Feature | Roles | Reaches |
+|---|---|---|
+| `connectorConsent` | every staff role | The consent screen. It is mapped only so an unmapped page does not fail open: `canAccessRoute` admits any session to a page with no entry, and a candidate or pre-joiner holds a real session through the token portal |
+
+The screen itself adds the check the route cannot make: **the person must have
+an active employee record**. Someone who has left, or who was never in the
+directory, is refused — approving mints a token that acts as them.
+
+**What that token reaches.** A token Supabase issues is an ordinary session
+token for the whole core project, bounded only by that person's own RLS. It
+is *not* a token scoped to the directory. The connector's own code only ever
+queries `public.directory`, and a test holds it there, but that is a property
+of the code and not of the token. The consent screen says so in those words,
+and `consent-access.test.ts` fails if the wording is softened. Marking
+connector tokens so that RLS refuses them outside the directory is tracked in
+#258.
+
 ## Granting
 
 - **Super Admin grants every sensitive role.** Exec View and Platform Admin
