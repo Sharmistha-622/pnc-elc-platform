@@ -32,7 +32,12 @@ function ctx(existing: ExistingEmployee[] = []): ImportContext {
       { id: 't-fte', code: 'fte', name: 'Full-Time Employee (FTE)' },
       { id: 't-intern', code: 'intern', name: 'Intern' },
     ],
-    departments: ['CEO Office', 'Finance'],
+    departments: ['CEO Office', 'Finance', 'Alumni Growth'],
+    seniorityLevels: [
+      { id: 'lvl-lead', name: 'Lead' },
+      { id: 'lvl-associate', name: 'Associate' },
+    ],
+    supportsPersonDetails: true,
     allowedDomains: ['navgurukul.org'],
   }
 }
@@ -161,6 +166,17 @@ describe('XLSX employee import and Import History', () => {
                 }),
               }
             }
+            if (table === 'seniority_levels') {
+              return {
+                select: async () => ({
+                  data: [
+                    { id: 'lvl-lead', name: 'Lead', is_archived: false },
+                    { id: 'lvl-associate', name: 'Associate', is_archived: false },
+                  ],
+                  error: null,
+                }),
+              }
+            }
             if (table === 'teams') {
               return {
                 select: async () => ({
@@ -192,9 +208,9 @@ describe('XLSX employee import and Import History', () => {
     }
 
     const sheetRows = [
-      ['email', 'employee_code', 'name', 'employee_type', 'joining_date', 'is_alumni', 'manager_email', 'team'],
-      ['existing.one@navgurukul.org', '', '', '', '', '', '', 'Finance'],
-      ['new.joiner@navgurukul.org', 'NG-0669', 'New Joiner', 'fte', '2026-08-05', 'yes', 'existing.one@navgurukul.org', 'CEO Office'],
+      ['email', 'employee_code', 'name', 'employee_type', 'joining_date', 'is_alumni', 'manager_email', 'team', 'designation', 'seniority_level'],
+      ['existing.one@navgurukul.org', '', '', '', '', '', '', 'Finance', 'Chief of Staff', 'Lead'],
+      ['new.joiner@navgurukul.org', 'NG-0669', 'New Joiner', 'fte', '2026-08-05', 'yes', 'existing.one@navgurukul.org', 'CEO Office', 'Software Engineer', 'Associate'],
     ]
     const csvText = sheetRows.map((r) => r.join(',')).join('\n')
     const xlsxBuf = await buildXlsxBuffer(sheetRows)

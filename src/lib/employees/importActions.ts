@@ -122,31 +122,66 @@ async function extractTableFromInput(
   }
 }
 
-async function loadDirectory(db: SupabaseClient): Promise<ExistingEmployee[]> {
+// Postgres "undefined column", and PostgREST's "column not in the schema
+// cache". A database that has not had the seniority-level migration applied
+// answers with one of these.
+const MISSING_COLUMN = new Set(['42703', 'PGRST204'])
+
+const DIRECTORY_COLUMNS =
+  'id, email, employee_code, name, employee_type, joining_date, manager_id, team, status, confirmation_date, conversion_date, is_alumni, designation, seniority_level_id'
+const LEGACY_DIRECTORY_COLUMNS =
+  'id, email, employee_code, name, employee_type, joining_date, manager_id, team, status, confirmation_date, conversion_date, is_alumni'
+
+/**
+ * Everyone already in the directory.
+ *
+ * Falls back to the columns every database has when the designation and the
+ * seniority level are not there yet, and says which it used. Without that, a
+ * database waiting on the migration could not import anything at all, not
+ * even a file that never mentions those two columns.
+ */
+async function loadDirectory(
+  db: SupabaseClient
+): Promise<{ rows: ExistingEmployee[]; supportsPersonDetails: boolean }> {
   const out: ExistingEmployee[] = []
+  let columns = DIRECTORY_COLUMNS
+  let supportsPersonDetails = true
+
   for (let from = 0; ; from += PAGE) {
-    const { data, error } = await db
-      .from('employees')
-      .select('id, email, employee_code, name, employee_type, joining_date, manager_id, team, status, confirmation_date, conversion_date, is_alumni')
-      .order('id')
-      .range(from, from + PAGE - 1)
+    let { data, error } = await db.from('employees').select(columns).order('id').range(from, from + PAGE - 1)
+    if (error && MISSING_COLUMN.has((error as { code?: string }).code ?? '')) {
+      columns = LEGACY_DIRECTORY_COLUMNS
+      supportsPersonDetails = false
+      ;({ data, error } = await db.from('employees').select(columns).order('id').range(from, from + PAGE - 1))
+    }
     if (error) throw new Error(`Could not read the directory: ${error.message}`)
-    out.push(...((data ?? []) as ExistingEmployee[]))
-    if (!data || data.length < PAGE) return out
+    out.push(...((data ?? []) as unknown as ExistingEmployee[]))
+    if (!data || data.length < PAGE) return { rows: out, supportsPersonDetails }
   }
 }
 
 async function loadContext(db: SupabaseClient): Promise<ImportContext & { teamIds: Map<string, string> }> {
-  const [existing, types, departments, teams] = await Promise.all([
+  const [directory, types, departments, teams, levels] = await Promise.all([
     loadDirectory(db),
     db.from('employee_types').select('id, code, name'),
+    // Sub-teams are rows here like any other department, so a sub-team's own
+    // name resolves in the `team` column with no mention of its parent.
     db.from('departments').select('name, is_archived'),
     db.from('teams').select('id, name'),
+    db.from('seniority_levels').select('id, name, is_archived'),
   ])
   if (types.error) throw new Error(`Could not read employment types: ${types.error.message}`)
   if (departments.error) throw new Error(`Could not read departments: ${departments.error.message}`)
+  // A missing table is not fatal: the plan refuses the two columns by name
+  // instead, which reads better than a Postgres error.
+  const levelRows = levels.error
+    ? []
+    : ((levels.data ?? []) as { id: string; name: string; is_archived: boolean }[]).filter((l) => !l.is_archived)
+
   return {
-    existing,
+    existing: directory.rows,
+    seniorityLevels: levelRows.map((l) => ({ id: l.id, name: l.name })),
+    supportsPersonDetails: directory.supportsPersonDetails && !levels.error,
     employeeTypes: ((types.data ?? []) as { id: string; code: string | null; name: string | null }[])
       .filter((t): t is { id: string; code: string; name: string | null } => Boolean(t.code)),
     departments: ((departments.data ?? []) as { name: string; is_archived: boolean }[])
@@ -255,6 +290,15 @@ export async function runEmployeeImport(input: ImportFileInput): Promise<RunResu
           confirmation_date: r.write.confirmation_date ?? null,
           conversion_date: r.write.conversion_date ?? null,
           is_alumni: r.write.is_alumni,
+          // Left out entirely on a database that has no such columns yet.
+          // The plan has already refused a file that names them, so this is
+          // about the files that do not.
+          ...(ctx.supportsPersonDetails === false
+            ? {}
+            : {
+                designation: r.write.designation ?? null,
+                seniority_level_id: r.write.seniority_level_id ?? null,
+              }),
         }))
       )
       .select('id, email')

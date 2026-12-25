@@ -21,7 +21,9 @@ export const IMPORT_COLUMNS = [
   { key: 'joining_date', required: 'new', help: 'YYYY-MM-DD or DD/MM/YYYY.' },
   { key: 'is_alumni', required: 'new', help: 'yes if they studied at a NavGurukul campus before joining, no if hired from outside.' },
   { key: 'manager_email', required: null, help: 'The manager’s official email. They must be in the file or already in the directory.' },
-  { key: 'team', required: null, help: 'A department name exactly as in Data Management → Departments.' },
+  { key: 'team', required: null, help: 'A department name exactly as in Data Management → Departments. A sub-team counts: put its own name, not the team above it.' },
+  { key: 'designation', required: null, help: 'Job title, e.g. Engineering Lead. Free text; leave empty to keep what is there.' },
+  { key: 'seniority_level', required: null, help: 'A level name exactly as in Data Management → Seniority Levels. How senior the role is, not a pay band.' },
   { key: 'status', required: null, help: 'active (default) or exited.' },
   { key: 'confirmation_date', required: null, help: 'For people already confirmed. Leave empty otherwise.' },
   { key: 'conversion_date', required: null, help: 'Interns who converted: the date they converted.' },
@@ -47,8 +49,8 @@ export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
 export const IMPORT_TEMPLATE_CSV =
   IMPORT_COLUMNS.map((c) => c.key).join(',') +
   '\n' +
-  `manager.one@${DEFAULT_ALLOWED_DOMAINS[0]},NG-0101,Manager One,fte,2024-04-01,no,,CEO Office,active,2024-07-01,\n` +
-  `new.joiner@${DEFAULT_ALLOWED_DOMAINS[0]},NG-0669,New Joiner,fte,2026-08-05,yes,manager.one@${DEFAULT_ALLOWED_DOMAINS[0]},CEO Office,active,,\n`
+  `manager.one@${DEFAULT_ALLOWED_DOMAINS[0]},NG-0101,Manager One,fte,2024-04-01,no,,CEO Office,Chief of Staff,Lead,active,2024-07-01,\n` +
+  `new.joiner@${DEFAULT_ALLOWED_DOMAINS[0]},NG-0669,New Joiner,fte,2026-08-05,yes,manager.one@${DEFAULT_ALLOWED_DOMAINS[0]},Alumni Growth,Software Engineer,Associate,active,,\n`
 
 // ----------------------------------------------------------------------------
 // CSV
@@ -158,14 +160,30 @@ export type ExistingEmployee = {
   conversion_date: string | null
   /** Null for people added before the field existed. */
   is_alumni: boolean | null
+  /** Job title. Absent on a database that predates the team-tree migration. */
+  designation?: string | null
+  /** The seniority level they hold, as a `seniority_levels` id. */
+  seniority_level_id?: string | null
 }
 
 export type ImportContext = {
   existing: ExistingEmployee[]
   /** employee_types rows: code → id, plus the display names people may type. */
   employeeTypes: { id: string; code: string; name: string | null }[]
-  /** Department names people may put in `team` (not archived). */
+  /**
+   * Department names people may put in `team` (not archived). A sub-team is
+   * a department row like any other, so its own name is in this list and
+   * resolves without the team above it being named.
+   */
   departments: string[]
+  /** Seniority levels people may name in `seniority_level` (not archived). */
+  seniorityLevels?: { id: string; name: string }[]
+  /**
+   * False on a database that has not had the seniority-level migration
+   * applied. The two columns are then refused outright rather than failing
+   * halfway through the write with a message about a missing column.
+   */
+  supportsPersonDetails?: boolean
   /** Email domains that may sign in. */
   allowedDomains: string[]
 }
@@ -183,6 +201,8 @@ export type EmployeeWrite = {
   confirmation_date?: string
   conversion_date?: string
   is_alumni?: boolean
+  designation?: string | null
+  seniority_level_id?: string | null
 }
 
 export type FieldChange = { field: string; from: string | null; to: string | null }
@@ -278,6 +298,16 @@ export function planEmployeeImport(input: string | string[][], ctx: ImportContex
   }
   const ignored = headers.filter((h) => h && !known.has(h))
   if (ignored.length) fileWarnings.push(`Ignored columns: ${ignored.join(', ')}.`)
+
+  // Said once, for the file, rather than once per row: a database that has
+  // not had the seniority-level update applied has nowhere to put these two.
+  const personDetailColumns = (['designation', 'seniority_level'] as const).filter((c) => headers.includes(c))
+  if (ctx.supportsPersonDetails === false && personDetailColumns.length) {
+    fileErrors.push(
+      `${personDetailColumns.join(' and ')} cannot be imported until the database update for seniority levels is applied. Remove ${personDetailColumns.length > 1 ? 'those columns' : 'that column'} and import the rest.`
+    )
+  }
+
   if (fileErrors.length) return emptyPlan(fileErrors)
 
   const absent = IMPORT_COLUMNS.map((c) => c.key).filter((k) => !headers.includes(k))
@@ -305,6 +335,12 @@ export function planEmployeeImport(input: string | string[][], ctx: ImportContex
     if (t.name) typeByKey.set(t.name.trim().toLowerCase(), t)
   }
   const departmentByKey = new Map(ctx.departments.map((d) => [d.trim().toLowerCase(), d.trim()]))
+  const levelByKey = new Map(
+    (ctx.seniorityLevels ?? []).map((l) => [l.name.trim().toLowerCase(), { id: l.id, name: l.name.trim() }])
+  )
+  const levelNameById = new Map((ctx.seniorityLevels ?? []).map((l) => [l.id, l.name.trim()]))
+  const levelNameFor = (id: string | null | undefined): string | null | undefined =>
+    id === undefined ? undefined : id === null ? null : levelNameById.get(id) ?? null
   const domains = ctx.allowedDomains.map((d) => d.toLowerCase())
 
   const codeOwner = new Map<string, ExistingEmployee>()
@@ -420,9 +456,26 @@ export function planEmployeeImport(input: string | string[][], ctx: ImportContex
 
     const teamRaw = get('team')
     if (teamRaw) {
+      // A sub-team is a department row, so its own name resolves here with
+      // no mention of the team it sits in.
       const team = departmentByKey.get(teamRaw.toLowerCase())
       if (!team) errors.push(`No department called "${teamRaw}". Add it in Data Management → Departments first.`)
       else plan.write.team = team
+    }
+
+    const designationRaw = get('designation')
+    if (designationRaw) plan.write.designation = designationRaw
+
+    const levelRaw = get('seniority_level')
+    if (levelRaw) {
+      const level = levelByKey.get(levelRaw.toLowerCase())
+      if (!level) {
+        errors.push(
+          `No seniority level called "${levelRaw}". Add it in Data Management → Seniority Levels first.`
+        )
+      } else {
+        plan.write.seniority_level_id = level.id
+      }
     }
 
     const managerRaw = get('manager_email').toLowerCase()
@@ -511,6 +564,11 @@ export function planEmployeeImport(input: string | string[][], ctx: ImportContex
       confirmation_date: current.confirmation_date,
       conversion_date: current.conversion_date,
       is_alumni: yesNo(current.is_alumni),
+      designation: current.designation ?? null,
+      // Named, not as an id: the preview and Import History are read by people.
+      seniority_level: current.seniority_level_id
+        ? levelNameById.get(current.seniority_level_id) ?? null
+        : null,
       manager_email: current.manager_id ? existingById.get(current.manager_id)?.email?.toLowerCase() ?? null : null,
     }
     const after: Record<string, string | null | undefined> = {
@@ -523,6 +581,9 @@ export function planEmployeeImport(input: string | string[][], ctx: ImportContex
       confirmation_date: r.write.confirmation_date,
       conversion_date: r.write.conversion_date,
       is_alumni: r.write.is_alumni === undefined ? undefined : yesNo(r.write.is_alumni),
+      designation: r.write.designation,
+      // undefined means the cell was blank, so the level is left as it is.
+      seniority_level: levelNameFor(r.write.seniority_level_id),
       manager_email: r.managerEmail ?? undefined,
     }
     for (const [field, to] of Object.entries(after)) {
