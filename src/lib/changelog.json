@@ -1,5 +1,17 @@
 [
   {
+    "version": "2.29.00",
+    "date": "2026-12-25",
+    "title": "Show colleague work email to all staff members (#256)",
+    "type": "minor",
+    "changes": [
+      {
+        "category": "Features",
+        "description": "Show every colleague's work email in the directory to all staff members."
+      }
+    ]
+  },
+  {
     "version": "2.28.00",
     "date": "2026-12-25",
     "title": "Add ordered seniority levels and employee import columns",
