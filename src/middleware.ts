@@ -3,6 +3,11 @@ import { createMiddlewareSupabaseClient } from '@/lib/supabase/middleware'
 import { resolveRole } from '@/lib/rbac/resolveRole'
 import { canAccessRoute, isPortalOnlyRole } from '@/lib/role-constants'
 import { isBreakGlassEmail, isBreakGlassRoute } from '@/lib/rbac/breakGlass'
+import {
+  extractBearerToken,
+  MCP_CORS_HEADERS,
+  wwwAuthenticateHeader,
+} from '@/app/api/mcp/oauth-metadata'
 
 /**
  * Routes reachable without a signed-in session.
@@ -17,6 +22,17 @@ const PUBLIC_PREFIXES = [
   '/api/onboarding/token/', // candidate portal API, token-authenticated
   '/api/cron/',
 ]
+
+function isOAuthProtectedResourcePath(pathname: string): boolean {
+  return (
+    pathname === '/.well-known/oauth-protected-resource' ||
+    pathname.startsWith('/.well-known/oauth-protected-resource/')
+  )
+}
+
+function isMcpPath(pathname: string): boolean {
+  return pathname === '/api/mcp' || pathname.startsWith('/api/mcp/')
+}
 
 /**
  * Segments under `/onboarding/` that belong to the signed-in dashboard rather
@@ -55,6 +71,70 @@ function deniedRedirect(role: Parameters<typeof canAccessRoute>[0], pathname: st
 
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl
+
+  // RFC 9728 discovery for `/api/mcp` is fetched before sign-in and touches no
+  // cookie session.
+  if (isOAuthProtectedResourcePath(pathname)) {
+    return NextResponse.next({ request })
+  }
+
+  // `/api/mcp` authenticates exclusively with `Authorization: Bearer <jwt>` —
+  // never cookies — and answers missing/bad tokens with RFC 9728 `401` +
+  // `WWW-Authenticate` rather than a login redirect. Every other route keeps
+  // the cookie flow untouched.
+  if (isMcpPath(pathname)) {
+    if (request.method === 'OPTIONS') {
+      return NextResponse.next({ request })
+    }
+
+    const token = extractBearerToken(request.headers.get('authorization'))
+    if (!token) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required.' },
+        {
+          status: 401,
+          headers: { ...MCP_CORS_HEADERS, 'WWW-Authenticate': wwwAuthenticateHeader(request) },
+        }
+      )
+    }
+
+    const { supabase } = createMiddlewareSupabaseClient(request)
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser(token)
+
+    if (error || !user) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required.' },
+        {
+          status: 401,
+          headers: {
+            ...MCP_CORS_HEADERS,
+            'WWW-Authenticate': wwwAuthenticateHeader(request, 'invalid_token'),
+          },
+        }
+      )
+    }
+
+    // Never accept `dev-role-override` cookies on bearer requests.
+    const { role } = resolveRole(user)
+    if (!role) {
+      return NextResponse.json(
+        { success: false, error: 'This account is not allowed to use the platform.' },
+        { status: 403, headers: MCP_CORS_HEADERS }
+      )
+    }
+
+    if (!canAccessRoute(role, pathname)) {
+      return NextResponse.json(
+        { success: false, error: 'You do not have access to this resource.' },
+        { status: 403, headers: MCP_CORS_HEADERS }
+      )
+    }
+
+    return NextResponse.next({ request })
+  }
 
   const { supabase, response } = createMiddlewareSupabaseClient(request)
 

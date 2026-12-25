@@ -258,3 +258,99 @@ describe('the database and the app agree', () => {
     expect(roles).toEqual([...FEATURE_ACCESS.masterData].sort())
   })
 })
+
+describe('the org-directory MCP connector (#258)', () => {
+  const byPath = new Map(files.map((f) => [f.file, f.text]))
+
+  function resolveLocalImport(fromFile: string, spec: string): string | null {
+    let base: string
+    if (spec.startsWith('@/')) {
+      base = 'src/' + spec.slice(2)
+    } else if (spec.startsWith('.')) {
+      base = path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), spec))
+    } else {
+      return null
+    }
+    base = base.replace(/\.(js|jsx|ts|tsx)$/, '')
+    for (const candidate of [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
+      if (byPath.has(candidate)) return candidate
+    }
+    return null
+  }
+
+  function reachableFrom(roots: string[]): Set<string> {
+    const visited = new Set<string>()
+    const queue = [...roots]
+    while (queue.length > 0) {
+      const current = queue.shift()!
+      if (visited.has(current)) continue
+      visited.add(current)
+      const text = byPath.get(current) ?? ''
+      const specs = [
+        ...[...text.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map((m) => m[1]),
+        ...[...text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]),
+      ]
+      for (const spec of specs) {
+        const target = resolveLocalImport(current, spec)
+        if (target && !visited.has(target)) queue.push(target)
+      }
+    }
+    return visited
+  }
+
+  const mcpFiles = files.filter(
+    (f) => f.file.startsWith('src/app/api/mcp/') || f.file.startsWith('src/app/.well-known/oauth-protected-resource/')
+  )
+
+  it('finds the MCP module files', () => {
+    expect(mcpFiles.length).toBeGreaterThanOrEqual(6)
+  })
+
+  it('never reaches the service-role client or the vault through its import graph', () => {
+    const reachable = reachableFrom(mcpFiles.map((f) => f.file))
+    expect([...reachable].filter((f) => f === 'src/lib/supabase/admin.ts')).toEqual([])
+    expect([...reachable].filter((f) => f.startsWith('src/lib/vault/'))).toEqual([])
+    expect([...reachable].filter((f) => f === 'src/lib/logs/writer.ts')).toEqual([])
+  })
+
+  it('queries only public.directory and public.departments via .from()', () => {
+    const allowedRelations = new Set(['directory', 'departments'])
+    const unexpected: string[] = []
+    for (const { file, text } of files.filter((f) => f.file.startsWith('src/app/api/mcp/'))) {
+      for (const match of text.matchAll(/\.from\(\s*['"`]([^'"`]+)['"`]\s*\)/g)) {
+        if (!allowedRelations.has(match[1])) {
+          unexpected.push(`${file}:${match[1]}`)
+        }
+      }
+    }
+    expect(unexpected).toEqual([])
+  })
+
+  it('names no non-directory table anywhere under src/app/api/mcp/', async () => {
+    const { INVENTORY } = await import('@/lib/dpdp/inventory')
+    const permitted = new Set(['departments', 'mcp_request_counts'])
+    const forbiddenTables = INVENTORY.map((t) => t.table).filter((t) => !permitted.has(t))
+
+    const hits: string[] = []
+    for (const { file, text } of files.filter((f) => f.file.startsWith('src/app/api/mcp/'))) {
+      // Strip comments so prose explaining what is NOT queried does not mask code literals.
+      const codeOnly = text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+      for (const table of forbiddenTables) {
+        const literal = new RegExp(`['"\`]${table}['"\`]`)
+        if (literal.test(codeOnly)) hits.push(`${file}:${table}`)
+      }
+    }
+    expect(hits).toEqual([])
+  })
+
+  it('performs no writes or RPC calls inside the tool handlers or directory loader', () => {
+    const offenders: string[] = []
+    for (const target of ['src/app/api/mcp/directory.ts', 'src/app/api/mcp/tools.ts']) {
+      const text = (byPath.get(target) ?? '').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+      if (/\.(insert|update|delete|upsert|rpc)\s*\(/.test(text)) {
+        offenders.push(target)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+})

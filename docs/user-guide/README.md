@@ -60,6 +60,7 @@ chapters for your team.
 | 12 | [Data privacy and the vault](12-privacy-and-vault.md) | PnC, Finance, leadership |
 | 13 | [Known limitations](13-known-limitations.md) | PnC, Finance |
 | 14 | [Glossary and FAQ](14-glossary-and-faq.md) | Everyone |
+| 15 | [Asking Claude about the org chart](15-claude-connector.md): the ELC connector | Everyone |
 
 ### Quick paths
 
@@ -68,6 +69,7 @@ chapters for your team.
 - **Leadership:** 1 → 2 → 3 → 9 → 7
 - **Managers:** 1 → 3 → 4 → 7
 - **Employees:** 1 → 4
+- **Anyone connecting Claude to the directory:** 15
 
 ---
 

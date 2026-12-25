@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.112.4",
     "class-variance-authority": "^0.7.1",

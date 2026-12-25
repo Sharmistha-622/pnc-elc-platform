@@ -566,6 +566,105 @@ end $$;
 reset role;
 do $$ begin perform set_config('request.jwt.claims', '', false); end $$;
 
+-- OAuth 2.1 client tokens (#258): even when the token belongs to Super Admin,
+-- carrying `client_id` restricts the session to reading the directory,
+-- departments and seniority levels, and consuming its own MCP rate limit.
+-- Every non-directory table and every write is refused.
+do $$
+declare
+  sa_id uuid := (select id from auth.users where email = 'sa@navgurukul.org');
+  r_id uuid := (select id from auth.users where email = 'r@navgurukul.org');
+  oauth_sa_claims text := json_build_object(
+    'sub', sa_id,
+    'email', 'sa@navgurukul.org',
+    'role', 'authenticated',
+    'client_id', 'probe-oauth-client',
+    'app_metadata', json_build_object('role', 'super_admin')
+  )::text;
+  oauth_r_claims text := json_build_object(
+    'sub', r_id,
+    'email', 'r@navgurukul.org',
+    'role', 'authenticated',
+    'client_id', 'probe-oauth-client',
+    'app_metadata', json_build_object('role', 'employee')
+  )::text;
+  t text;
+  n bigint;
+  refused boolean;
+  verdict jsonb;
+begin
+  perform set_config('request.jwt.claims', oauth_sa_claims, false);
+  execute 'set role authenticated';
+
+  -- Allowed reads for an OAuth client token:
+  foreach t in array array['directory', 'departments', 'seniority_levels'] loop
+    n := pg_temp.visible(t);
+    if n <= 0 then
+      insert into pg_temp.failures values ('oauth super_admin', t, 'allow', n);
+    end if;
+  end loop;
+
+  -- Denied reads for an OAuth client token (even as Super Admin):
+  foreach t in array array[
+    'employees', 'employee_profiles', 'documents', 'candidate_letters',
+    'confirmations', 'peer_feedback', 'peer_feedback_status',
+    'offboarding_cases', 'offboarding_fnf', 'email_provider_config',
+    'audit_log', 'review_cycles', 'review_participants', 'review_decisions',
+    'review_events', 'dpdp_settings', 'dpdp_retention_rules',
+    'consent_records', 'privacy_requests', 'privacy_nominations',
+    'dpdp_legal_holds', 'privacy_incidents', 'retention_runs'
+  ] loop
+    n := pg_temp.visible(t);
+    if n > 0 then
+      insert into pg_temp.failures values ('oauth super_admin', t, 'deny', n);
+    end if;
+  end loop;
+
+  -- Writes to departments and seniority_levels are refused for OAuth client tokens:
+  refused := false;
+  begin
+    insert into public.seniority_levels (name, rank) values ('OAuth Injected Level', 98);
+    if not found then refused := true; end if;
+  exception when insufficient_privilege then
+    refused := true;
+  end;
+  if not refused then
+    insert into pg_temp.failures values ('oauth super_admin', 'seniority_levels (write)', 'refused', 1);
+  end if;
+
+  refused := false;
+  begin
+    update public.departments set description = 'oauth write' where name = 'Finance';
+    if not found then refused := true; end if;
+  exception when insufficient_privilege then
+    refused := true;
+  end;
+  if not refused then
+    insert into pg_temp.failures values ('oauth super_admin', 'departments (write)', 'refused', 1);
+  end if;
+
+  execute 'reset role';
+
+  -- Rate limiting RPC works for an active employee's OAuth client token, and
+  -- refuses the 61st call in the same minute:
+  perform set_config('request.jwt.claims', oauth_r_claims, false);
+  execute 'set role authenticated';
+  for i in 1 .. 60 loop
+    verdict := public.consume_mcp_rate_limit();
+    if coalesce((verdict ->> 'allowed')::boolean, false) is not true then
+      insert into pg_temp.failures values ('oauth employee (R)', 'consume_mcp_rate_limit (<=60)', 'allowed', i);
+      exit;
+    end if;
+  end loop;
+  verdict := public.consume_mcp_rate_limit();
+  if coalesce((verdict ->> 'allowed')::boolean, true) is not false then
+    insert into pg_temp.failures values ('oauth employee (R)', 'consume_mcp_rate_limit (61st)', 'throttled', 1);
+  end if;
+  execute 'reset role';
+end $$;
+reset role;
+do $$ begin perform set_config('request.jwt.claims', '', false); end $$;
+
 -------------------------------------------------------------------------
 -- Verdict
 -------------------------------------------------------------------------
