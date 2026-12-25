@@ -132,6 +132,15 @@ designation, team, photo and, where allowed, work email.
 |---|---|---|
 | `myTeam` | every staff role | **My Team** (`/my-team`): the viewer and everyone below them in the reporting line, at any depth, read from `public.directory`. An indirect report's email (and so their photo) is not shown: the directory gives an email only to the person, their manager and their direct reports |
 | `orgChart` | Super Admin, PnC Admin | **Org Chart** (`/org-chart`): everyone active in the organisation, read from `employees`, which RLS already opens to both roles in full |
+| `teamStructure` | Super Admin, PnC Admin | Changing the shape of the organisation: creating a sub-team from a team header on the Org Chart, and moving a person into a team (`employees.department_id`) from **Users & Roles**. No route of its own — `POST`/`PATCH /api/departments` and `updateUserAllocations` check it, and the trigger `departments_parent_roles` repeats it in the database for `departments.parent_id` |
+
+Everyone else sees both charts read-only. `teamStructure` is deliberately
+narrower than `masterData`, which also admits Platform Admin: a department's
+name, description and archived flag are a lookup list the platform team
+maintains, while which team sits inside which, and who belongs to it, is the
+people side of the house. The database holds the same line, so a Platform
+Admin cannot reach past the route and nest teams through PostgREST with the
+anon key (#220).
 
 ## Granting
 

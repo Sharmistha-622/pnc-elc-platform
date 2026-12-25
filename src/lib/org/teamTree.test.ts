@@ -11,8 +11,10 @@ import {
   personSubtitle,
   reportingLine,
   searchTree,
+  teamSelectOptions,
   treeStats,
   validateTeamParent,
+  MOVE_REFUSALS,
   type TeamNode,
   type TeamPerson,
   type TeamRecord,
@@ -339,5 +341,99 @@ describe('teamPalette', () => {
     expect(panelTint(hue, 3)).toContain('bg-indigo-200')
     expect(panelTint(hue, 4)).toBe(panelTint(hue, 3))
     expect(NO_TEAM_HUE.header).toContain('slate')
+  })
+})
+
+// Issue #220: the chart that can create a sub-team has to show it before
+// anybody is in it, and the picker that moves people has to offer it.
+describe('buildTeamTree with includeEmpty', () => {
+  const withEmpty: TeamRecord[] = [...TEAMS, { id: 'qa', name: 'Platform QA', parentId: 'platform' }]
+
+  it('leaves a team nobody is in out by default', () => {
+    const tree = buildTeamTree(withEmpty, PEOPLE)
+    expect(flattenTeams(tree.teams).map((t) => t.id)).not.toContain('qa')
+    expect(flattenTeams(tree.teams).map((t) => t.id)).not.toContain('ai')
+  })
+
+  it('keeps it when the chart can be edited, with a headcount of zero', () => {
+    const tree = buildTeamTree(withEmpty, PEOPLE, { includeEmpty: true })
+    const qa = find(tree.teams, 'qa')
+    expect(qa.headcount).toBe(0)
+    expect(qa.parentId).toBe('platform')
+    expect(find(tree.teams, 'platform').children.map((c) => c.id)).toEqual(['qa'])
+  })
+
+  it('does not change anyone else’s headcount', () => {
+    const plain = buildTeamTree(withEmpty, PEOPLE)
+    const kept = buildTeamTree(withEmpty, PEOPLE, { includeEmpty: true })
+    expect(find(kept.teams, 'ceo').headcount).toBe(find(plain.teams, 'ceo').headcount)
+  })
+
+  it('keeps an empty top-level team too', () => {
+    const tree = buildTeamTree(withEmpty, PEOPLE, { includeEmpty: true })
+    expect(tree.teams.map((t) => t.id)).toContain('ai')
+  })
+})
+
+describe('teamSelectOptions', () => {
+  const teams: TeamRecord[] = [
+    ...TEAMS,
+    { id: 'qa', name: 'Platform QA', parentId: 'platform' },
+    { id: 'orphan', name: 'Orphan Team', parentId: 'archived-and-gone' },
+  ]
+
+  it('lists every team, sub-teams right after the team they sit in', () => {
+    expect(teamSelectOptions(teams).map((o) => o.name)).toEqual([
+      'AI Lab',
+      'CEO Office',
+      'Alumni Growth',
+      'Platform Dev',
+      'Platform QA',
+      'Finance',
+      'Orphan Team',
+      'PnC',
+    ])
+  })
+
+  it('keeps teams nobody is in, unlike the chart', () => {
+    expect(teamSelectOptions(teams).map((o) => o.id)).toContain('ai')
+  })
+
+  it('reports the depth a picker indents by', () => {
+    const byId = new Map(teamSelectOptions(teams).map((o) => [o.id, o]))
+    expect(byId.get('ceo')?.depth).toBe(1)
+    expect(byId.get('platform')?.depth).toBe(2)
+    expect(byId.get('qa')?.depth).toBe(3)
+  })
+
+  it('spells out the full path, so two teams of a similar name are told apart', () => {
+    const byId = new Map(teamSelectOptions(teams).map((o) => [o.id, o]))
+    expect(byId.get('qa')?.path).toBe('CEO Office \u203a Platform Dev \u203a Platform QA')
+    expect(byId.get('pnc')?.path).toBe('PnC')
+  })
+
+  it('shows a team whose parent is missing at the top level rather than dropping it', () => {
+    const orphan = teamSelectOptions(teams).find((o) => o.id === 'orphan')
+    expect(orphan).toMatchObject({ depth: 1, path: 'Orphan Team' })
+  })
+
+  it('breaks a loop in the data instead of following it forever', () => {
+    const looped: TeamRecord[] = [
+      { id: 'a', name: 'A', parentId: 'b' },
+      { id: 'b', name: 'B', parentId: 'a' },
+    ]
+    expect(teamSelectOptions(looped).map((o) => o.id).sort()).toEqual(['a', 'b'])
+  })
+})
+
+describe('MOVE_REFUSALS', () => {
+  it('has a sentence for every refusal validateTeamParent can return', () => {
+    for (const refusal of ['self', 'cycle', 'too_deep', 'unknown_parent'] as const) {
+      expect(MOVE_REFUSALS[refusal]).toMatch(/\S/)
+    }
+  })
+
+  it('says the same thing about depth as the database trigger', () => {
+    expect(MOVE_REFUSALS.too_deep).toBe('Teams can be nested at most 4 levels deep.')
   })
 })

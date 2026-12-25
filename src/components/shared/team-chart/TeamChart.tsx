@@ -108,8 +108,9 @@ export const TeamChart = ({ chart, title, headingLevel = 'h2', emptyText }: Team
       matchedTeams: new Set(search.teamIds),
       activeMatch,
       canOpenProfiles: chart.canOpenProfiles,
+      canEditTeams: chart.canEditTeams,
     }),
-    [isCollapsed, setTeamOpen, leaderMatchIds, search, activeMatch, chart.canOpenProfiles],
+    [isCollapsed, setTeamOpen, leaderMatchIds, search, activeMatch, chart.canOpenProfiles, chart.canEditTeams],
   )
 
   const viewProps = {

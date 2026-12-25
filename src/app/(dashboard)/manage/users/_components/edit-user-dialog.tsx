@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { toast } from "sonner";
-import { UserRole, assignableRoles, roleLabel } from "@/lib/role-constants";
+import { FEATURE_ACCESS, UserRole, assignableRoles, roleLabel } from "@/lib/role-constants";
 import { canSetDepartment, ROLE_CODES } from "@/lib/rbac/roles";
 import { BREAK_GLASS_GRANTABLE_ROLES } from "@/lib/rbac/breakGlass";
 import { IMMUTABLE_SUPER_ADMIN_EMAILS } from "@/lib/rbac/resolveRole";
@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import type { UserRow } from "@/lib/rbac/listUsersWithRoles";
 import type { Department } from "@/lib/departments/types";
+import { NO_TEAM_VALUE, TeamTreeSelect } from "@/components/shared/team-tree-select";
 
 interface EditUserDialogProps {
   user: UserRow | null;
@@ -74,6 +75,12 @@ export function EditUserDialog({
     ? ROLE_CODES.filter((r) => ordinaryOptions.includes(r) || BREAK_GLASS_GRANTABLE_ROLES.includes(r))
     : ordinaryOptions;
   const maySetDepartment = breakGlass || canSetDepartment(callerRole);
+  // Super Admin and PnC Admin move people between teams, sub-teams included,
+  // and so get the tree picker that sets `employees.department_id`. Everyone
+  // else who may set a department (Platform Admin, and a break-glass account)
+  // keeps the flat list of top-level names they have always had: nesting the
+  // organisation is not theirs to change. The server decides either way.
+  const mayPickSubTeam = Boolean(callerRole && FEATURE_ACCESS.teamStructure.includes(callerRole));
   const [role, setRole] = useState<UserRole>("employee");
   const [team, setTeam] = useState<string>("None");
   const [deptList, setDeptList] = useState<Department[]>(departments);
@@ -105,6 +112,48 @@ export function EditUserDialog({
 
   // Above the early return: a hook called after `if (!user) return null` runs
   // on some renders and not others, which React does not allow.
+  // Names are unique across `public.departments`, so a name and an id say the
+  // same thing. The dialog keeps working in names — the audit diff and the
+  // "has anything changed" check read the same as they always did — and the
+  // id is looked up only when the move is sent.
+  const departmentByName = React.useMemo(() => {
+    const byName = new Map<string, Department>();
+    deptList.forEach((d) => {
+      if (d.name?.trim()) byName.set(d.name.trim().toLowerCase(), d);
+    });
+    return byName;
+  }, [deptList]);
+
+  // The list the screen loads leaves archived departments out, so somebody
+  // sitting in one would otherwise be drawn as having no team at all. Their
+  // team is added to the picker as it stands, under a sentinel id that is
+  // never sent: picking any real team replaces it, and picking None is a
+  // move like any other.
+  const CURRENT_TEAM_VALUE = "__current__";
+  const currentTeamIsListed = team === "None" || departmentByName.has(team.trim().toLowerCase());
+  const treeDepartments = React.useMemo<Department[]>(
+    () =>
+      currentTeamIsListed
+        ? deptList
+        : [
+            ...deptList,
+            {
+              id: CURRENT_TEAM_VALUE,
+              name: team,
+              parent_id: null,
+              is_archived: true,
+              created_at: "",
+              updated_at: "",
+            },
+          ],
+    [deptList, currentTeamIsListed, team],
+  );
+
+  const selectedDepartmentId =
+    team === "None"
+      ? NO_TEAM_VALUE
+      : departmentByName.get(team.trim().toLowerCase())?.id ?? CURRENT_TEAM_VALUE;
+
   const selectableTeams = React.useMemo(() => {
     const names = new Set<string>();
     deptList.forEach((d) => {
@@ -141,6 +190,11 @@ export function EditUserDialog({
         targetName: user.name,
         newRole: role,
         newTeam: team,
+        // Only sent when the picker that produced it was the tree one, so a
+        // caller who cannot nest teams never sends a department id at all.
+        ...(mayPickSubTeam && teamChanged && selectedDepartmentId !== CURRENT_TEAM_VALUE
+          ? { newDepartmentId: selectedDepartmentId === NO_TEAM_VALUE ? null : selectedDepartmentId }
+          : {}),
         currentRole: initialRole,
         currentTeam: initialTeam,
         reason: reason.trim(),
@@ -276,29 +330,42 @@ export function EditUserDialog({
                 <Users className="h-3 w-3 text-muted-foreground" />
                 Team / Department
               </Label>
-              <Select
-                value={team}
-                onValueChange={(val: string) => setTeam(val)}
-                // Fin Admin sets roles only; the server refuses a move anyway.
-                disabled={isSubmitting || !maySetDepartment}
-              >
-                <SelectTrigger
+              {mayPickSubTeam ? (
+                <TeamTreeSelect
                   id="user-edit-team"
-                  className="w-full h-8 rounded-lg text-xs"
+                  departments={treeDepartments}
+                  value={selectedDepartmentId}
+                  onValueChange={(value) =>
+                    setTeam(value === NO_TEAM_VALUE ? "None" : treeDepartments.find((d) => d.id === value)?.name ?? "None")
+                  }
+                  disabled={isSubmitting || !maySetDepartment}
+                  className="h-8 rounded-lg text-xs"
+                />
+              ) : (
+                <Select
+                  value={team}
+                  onValueChange={(val: string) => setTeam(val)}
+                  // Fin Admin sets roles only; the server refuses a move anyway.
+                  disabled={isSubmitting || !maySetDepartment}
                 >
-                  <SelectValue placeholder="Select department" />
-                </SelectTrigger>
-                <SelectContent className="rounded-lg">
-                  <SelectItem value="None" className="rounded-lg text-xs">
-                    None (Unassigned)
-                  </SelectItem>
-                  {selectableTeams.map((t) => (
-                    <SelectItem key={t} value={t} className="rounded-lg text-xs">
-                      {t}
+                  <SelectTrigger
+                    id="user-edit-team"
+                    className="w-full h-8 rounded-lg text-xs"
+                  >
+                    <SelectValue placeholder="Select department" />
+                  </SelectTrigger>
+                  <SelectContent className="rounded-lg">
+                    <SelectItem value="None" className="rounded-lg text-xs">
+                      None (Unassigned)
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                    {selectableTeams.map((t) => (
+                      <SelectItem key={t} value={t} className="rounded-lg text-xs">
+                        {t}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
 
             {/* Reason / Audit Note */}

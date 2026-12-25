@@ -35,6 +35,15 @@ export interface UpdateAllocationsInput {
   newRole: UserRole
   /** Omit to keep the department the target has now. */
   newTeam?: string
+  /**
+   * The team to move the person into, as a `public.departments` id. This is
+   * how a sub-team is chosen, because only an id says which one is meant.
+   * Sending it needs `teamStructure` (Super Admin and PnC Admin), which is
+   * narrower than the `manageUsers` gate on this action: Platform Admin
+   * maintains the lookup list but does not reshape the organisation. Null
+   * moves the person out of every team; omit it to leave `newTeam` in charge.
+   */
+  newDepartmentId?: string | null
   /** Ignored: the target's current role is looked up from `targetUserId`. */
   currentRole?: UserRole | null
   /** Ignored: the target's current team is looked up from `targetUserId`. */
@@ -154,7 +163,7 @@ function ordinaryRefusal(c: {
 }
 
 export async function updateUserAllocations(input: UpdateAllocationsInput) {
-  const { targetUserId, targetName, newRole, newTeam, reason } = input
+  const { targetUserId, targetName, newRole, newTeam, newDepartmentId, reason } = input
 
   // The users screen's own gate, checked on both roles. A break-glass account
   // (src/lib/rbac/breakGlass.ts) passes too while the Super Admin switch is on,
@@ -177,8 +186,44 @@ export async function updateUserAllocations(input: UpdateAllocationsInput) {
   const cleanTargetEmail = target.email
   const isImmutable = IMMUTABLE_SUPER_ADMIN_EMAILS.includes(cleanTargetEmail)
 
+  // Moving someone by department id is a change to the shape of the
+  // organisation, so it is checked on its own, before anything is written and
+  // whatever the `manageUsers` gate above allowed. Break-glass does not widen
+  // this: an account that holds `teamStructure` passes here anyway, and one
+  // that does not has no business nesting teams.
+  let movedDepartmentId: string | null | undefined
+  let departmentName: string | undefined
+  if (newDepartmentId !== undefined) {
+    const nesting = await guard('teamStructure')
+    if (!nesting.ok) return { success: false, error: nesting.error }
+
+    if (newDepartmentId === null) {
+      movedDepartmentId = null
+      departmentName = 'None'
+    } else {
+      const supabase = await createServerSupabaseClient()
+      const { data: department } = await supabase
+        .from('departments')
+        .select('id, name')
+        .eq('id', newDepartmentId)
+        .maybeSingle()
+      const found = department as { id: string; name: string } | null
+      if (!found) return { success: false, error: 'That team no longer exists. Reload the page and try again.' }
+      movedDepartmentId = found.id
+      departmentName = found.name
+    }
+  }
+
   const normalizedCurrentTeam = target.team
-  const normalizedNewTeam = newTeam === undefined ? normalizedCurrentTeam : newTeam || 'None'
+  // A department name is unique across the table, so comparing names is the
+  // same comparison as comparing ids, and the audit trail keeps reading in
+  // names the way every other allocation change does.
+  const normalizedNewTeam =
+    departmentName !== undefined
+      ? departmentName
+      : newTeam === undefined
+        ? normalizedCurrentTeam
+        : newTeam || 'None'
   const normalizedCurrentRole = target.role
 
   const roleChanged = normalizedCurrentRole !== newRole
@@ -265,6 +310,7 @@ export async function updateUserAllocations(input: UpdateAllocationsInput) {
     email: cleanTargetEmail,
     employeeId: targetUserId,
     department: normalizedNewTeam,
+    departmentId: movedDepartmentId,
   })
   const employeeSyncFailed = !synced.ok
 

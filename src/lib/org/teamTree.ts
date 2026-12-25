@@ -8,7 +8,9 @@
 //
 // Headcounts roll up: a team counts its own members plus everyone in its
 // sub-teams. Teams with nobody in them are left out, so a manager's chart
-// shows only the teams their people are in.
+// shows only the teams their people are in — unless the caller asks for
+// `includeEmpty`, which an editable chart does so that a sub-team just
+// created is visible before anyone is moved into it.
 // ============================================================================
 
 /** The deepest a team may sit. The database enforces the same limit. */
@@ -102,10 +104,20 @@ const reachesRoot = (id: string, byId: Map<string, TeamRecord>, roots: Set<strin
  * name) takes the first hue, the next the second, and so on. Sub-teams take
  * their top-level team's hue. Never random, and the same for the same chart.
  *
+ * Teams with nobody in them are left out, so a manager's chart shows only
+ * the teams their people are in. `includeEmpty` keeps them, which is what an
+ * editable chart needs: a sub-team someone has just created has no members
+ * yet, and a team you cannot see is a team you cannot move anyone into.
+ *
  * @param teams - Every department (one query)
  * @param people - Everyone to place on the chart (one query)
+ * @param options - `includeEmpty` keeps teams with a headcount of zero
  */
-export const buildTeamTree = (teams: TeamRecord[], people: TeamPerson[]): TeamTree => {
+export const buildTeamTree = (
+  teams: TeamRecord[],
+  people: TeamPerson[],
+  options: { includeEmpty?: boolean } = {},
+): TeamTree => {
   const roots = topLevelIds(teams)
   const childrenOf = new Map<string, TeamRecord[]>()
   for (const team of teams) {
@@ -139,7 +151,7 @@ export const buildTeamTree = (teams: TeamRecord[], people: TeamPerson[]): TeamTr
       .filter((child): child is TeamNode => child !== null)
     const members = [...(membersOf.get(team.id) ?? [])].sort(byName)
     const headcount = members.length + children.reduce((sum, c) => sum + c.headcount, 0)
-    if (headcount === 0) return null
+    if (headcount === 0 && !options.includeEmpty) return null
     const parentId = roots.has(team.id) ? null : team.parentId
     return { id: team.id, name: team.name, parentId, depth, hueIndex: 0, members, children, headcount }
   }
@@ -280,6 +292,18 @@ export const reportingLine = <T extends { id: string; managerId: string | null }
 export type TeamMoveRefusal = 'self' | 'cycle' | 'too_deep' | 'unknown_parent'
 
 /**
+ * What to tell the person editing, one message per refusal. The wording
+ * matches what `departments_check_tree` raises, so the answer reads the same
+ * whether this check caught it or the database did.
+ */
+export const MOVE_REFUSALS: Record<TeamMoveRefusal, string> = {
+  self: 'A team cannot be its own parent.',
+  cycle: 'A team cannot sit inside one of its own sub-teams.',
+  too_deep: `Teams can be nested at most ${MAX_TEAM_DEPTH} levels deep.`,
+  unknown_parent: 'That team no longer exists. Reload the chart and try again.',
+}
+
+/**
  * Checks a new parent for a team before writing it, so the person editing
  * gets a clear reason. The database trigger `departments_check_tree` holds
  * the same rules for every write.
@@ -320,6 +344,52 @@ export const validateTeamParent = (
   const branchHeight = teamId ? height(teamId, new Set()) : 1
 
   return parentDepth + branchHeight > MAX_TEAM_DEPTH ? 'too_deep' : null
+}
+
+/** One line in a team picker: the team, how deep it sits, and its full path. */
+export interface TeamOption {
+  id: string
+  name: string
+  /** 1 for a top-level team, so a picker can indent by `depth - 1`. */
+  depth: number
+  /** Ancestors then the team itself, e.g. "CEO Office › Alumni Growth". */
+  path: string
+}
+
+/**
+ * Every team as a picker reads them: depth first, alphabetical at each level,
+ * so a sub-team always follows the team it sits in.
+ *
+ * Unlike `buildTeamTree` this keeps teams nobody is in — a picker exists to
+ * move someone into one. A team whose parent is missing (archived, or
+ * filtered out of the list the caller was given) is shown at the top level
+ * rather than dropped, and a loop in the data is broken instead of followed,
+ * so bad data still produces a usable list.
+ */
+export const teamSelectOptions = (teams: TeamRecord[]): TeamOption[] => {
+  const roots = topLevelIds(teams)
+  const childrenOf = new Map<string, TeamRecord[]>()
+  for (const team of teams) {
+    if (roots.has(team.id) || !team.parentId) continue
+    const siblings = childrenOf.get(team.parentId) ?? []
+    siblings.push(team)
+    childrenOf.set(team.parentId, siblings)
+  }
+
+  const options: TeamOption[] = []
+  const placed = new Set<string>()
+  const visit = (team: TeamRecord, depth: number, trail: string[]) => {
+    if (placed.has(team.id)) return
+    placed.add(team.id)
+    const path = [...trail, team.name]
+    options.push({ id: team.id, name: team.name, depth, path: path.join(' \u203a ') })
+    ;(childrenOf.get(team.id) ?? []).sort(byName).forEach((child) => visit(child, depth + 1, path))
+  }
+  teams
+    .filter((t) => roots.has(t.id))
+    .sort(byName)
+    .forEach((team) => visit(team, 1, []))
+  return options
 }
 
 /**

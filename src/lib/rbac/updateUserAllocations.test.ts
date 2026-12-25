@@ -16,14 +16,23 @@ const state = vi.hoisted(() => ({
   employeeError: null as null | { message: string },
   guardOk: true,
   breakGlass: null as any,
+  departments: {} as Record<string, { id: string; name: string }>,
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/rbac/getCurrentUserRole', () => ({ IMMUTABLE_SUPER_ADMIN_EMAILS: ['root@navgurukul.org'] }))
+const REFUSED = 'You do not have access to do that.'
+// `manageUsers` is the screen's gate and the tests drive it with `guardOk`.
+// `teamStructure` is the narrower one the action checks on its own before it
+// moves anyone by department id, so it answers from the caller's real role.
 vi.mock('@/lib/rbac/guard', () => ({
-  guard: vi.fn(async () =>
-    state.guardOk ? { ok: true, caller: state.caller } : { ok: false, error: 'You do not have access to do that.' }
-  ),
+  guard: vi.fn(async (allowed: unknown) => {
+    if (!state.guardOk) return { ok: false, error: REFUSED }
+    if (allowed === 'teamStructure' && !['super_admin', 'pnc_admin'].includes(state.caller?.originalRole)) {
+      return { ok: false, error: REFUSED }
+    }
+    return { ok: true, caller: state.caller }
+  }),
 }))
 // The switch and the account list are read in breakGlassAccess; here a test
 // says directly whether the caller holds break-glass access.
@@ -38,13 +47,19 @@ vi.mock('@/lib/audit/service', () => ({
 }))
 
 function table(name: string) {
+  let lookupId: string | null = null
   const q: any = {
     select: () => q,
     ilike: () => q,
-    eq: () => q,
+    eq: (_column: string, value: string) => {
+      lookupId = value
+      return q
+    },
     in: () => q,
     limit: async () => ({ data: [] }),
-    maybeSingle: async () => ({ data: null }),
+    maybeSingle: async () => ({
+      data: name === 'departments' && lookupId ? state.departments[lookupId] ?? null : null,
+    }),
     update: (payload: any) => {
       if (name === 'employees') state.employeeUpdates.push(payload)
       return q
@@ -106,6 +121,10 @@ beforeEach(() => {
   state.employeeError = null
   state.guardOk = true
   state.breakGlass = null
+  state.departments = {
+    'dept-growth': { id: 'dept-growth', name: 'Growth' },
+    'dept-alumni': { id: 'dept-alumni', name: 'Alumni Growth' },
+  }
   account(ids.root, ROOT, 'super_admin')
   account(ids.pnc, 'pnc@navgurukul.org', 'pnc_admin')
   account(ids.emp, 'emp@navgurukul.org', 'employee')
@@ -315,5 +334,82 @@ describe('updateUserAllocations, break-glass', () => {
     as(ids.root, 'super_admin')
     expect((await move(ids.emp, 'pnc_ops', 'None')).success).toBe(true)
     expect(state.audit[0].changed_data.break_glass).toBe(false)
+  })
+})
+
+// Part of issue #220: a sub-team is chosen by id, because only an id says
+// which team is meant. Sending one is `teamStructure` — narrower than the
+// `manageUsers` gate that opens the screen.
+describe('updateUserAllocations: moving someone into a team by id', () => {
+  const moveById = (targetUserId: string, newDepartmentId: string | null) =>
+    updateUserAllocations({
+      targetUserId,
+      targetEmail: '',
+      newRole: 'employee',
+      newDepartmentId,
+    })
+
+  it('moves the person, and writes the department id alongside the name', async () => {
+    as(ids.pnc, 'pnc_admin')
+    const res = await moveById(ids.emp, 'dept-alumni')
+    expect(res).toMatchObject({ success: true })
+    expect(state.employeeUpdates[0]).toMatchObject({
+      team: 'Alumni Growth',
+      department_id: 'dept-alumni',
+    })
+  })
+
+  it('records the move in the audit trail under the team names', async () => {
+    as(ids.root, 'super_admin')
+    state.users[ids.emp].user_metadata.team = 'Growth'
+    expect((await moveById(ids.emp, 'dept-alumni')).success).toBe(true)
+    expect(state.audit[0].changed_data.changes).toEqual([
+      { field: 'team', label: 'Team / Department', from: 'Growth', to: 'Alumni Growth' },
+    ])
+  })
+
+  it('refuses a Platform Admin, who may reach the screen but may not nest teams', async () => {
+    as(ids.plat, 'platform_admin')
+    expect(await moveById(ids.emp, 'dept-alumni')).toMatchObject({
+      success: false,
+      error: 'You do not have access to do that.',
+    })
+    expect(state.employeeUpdates).toEqual([])
+    expect(state.updatedAuth).toEqual([])
+  })
+
+  it('refuses a Fin Admin the same way', async () => {
+    as(ids.fin, 'fin_admin')
+    expect(await moveById(ids.emp, 'dept-alumni')).toMatchObject({ success: false })
+    expect(state.employeeUpdates).toEqual([])
+  })
+
+  it('refuses an emulated role that is wider than the real one', async () => {
+    as(ids.plat, 'platform_admin')
+    state.caller.role = 'pnc_admin'
+    expect(await moveById(ids.emp, 'dept-alumni')).toMatchObject({ success: false })
+    expect(state.employeeUpdates).toEqual([])
+  })
+
+  it('refuses a team that does not exist, and writes nothing', async () => {
+    as(ids.root, 'super_admin')
+    expect(await moveById(ids.emp, 'dept-gone')).toMatchObject({
+      success: false,
+      error: expect.stringContaining('no longer exists'),
+    })
+    expect(state.employeeUpdates).toEqual([])
+  })
+
+  it('takes someone out of every team when the id is null', async () => {
+    as(ids.root, 'super_admin')
+    state.users[ids.emp].user_metadata.team = 'Growth'
+    expect((await moveById(ids.emp, null)).success).toBe(true)
+    expect(state.employeeUpdates[0]).toMatchObject({ team: null, department_id: null })
+  })
+
+  it('leaves department_id alone when no id is sent', async () => {
+    as(ids.root, 'super_admin')
+    expect((await move(ids.emp, 'employee', 'Growth')).success).toBe(true)
+    expect(state.employeeUpdates[0]).not.toHaveProperty('department_id')
   })
 })

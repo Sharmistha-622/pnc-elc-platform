@@ -113,6 +113,7 @@ export type Feature =
   | "reports"
   | "dataManagement"
   | "masterData"
+  | "teamStructure"
   | "platformConfig"
   | "manageUsers"
   | "privacy"
@@ -222,6 +223,16 @@ export const FEATURE_ACCESS: Record<Feature, UserRole[]> = {
   // Matches the "data management writes" policy in 202610241000_lockdown_rls.sql.
   // No route of its own; the lookup APIs' POST and PATCH check it.
   masterData: ["super_admin", "pnc_admin", "platform_admin"],
+  // Shaping the organisation itself: creating a sub-team, and moving a person
+  // from one team to another. Narrower than `masterData` on purpose — Platform
+  // Admin maintains the lookup lists (a department's name, description and
+  // archived flag) but does not decide who reports into which part of the
+  // organisation, which is the people side of the house. The two roles here
+  // are the ones the matrix gives `general: edit` across the organisation.
+  // No route of its own: the departments API and the allocation action check
+  // it, and `departments_parent_roles` in 202612251000_team_structure_writes.sql
+  // holds the same line in the database for `departments.parent_id`.
+  teamStructure: ["super_admin", "pnc_admin"],
   // Confirmation windows, appraisal cycles and peer-feedback rules are P&C's
   // own process, so PnC Admin reaches the screen. They reach it READ-ONLY:
   // `ROLES.pnc_admin.access.config` is `view`, and the settings server actions

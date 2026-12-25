@@ -447,6 +447,50 @@ begin
   end loop;
 end $$;
 
+-- Nesting one team inside another is Super Admin and PnC Admin only
+-- (`departments_parent_roles`). Platform Admin keeps the lookup list it has
+-- always maintained — the name, description and archived flag — and is
+-- refused the one column that decides the shape of the organisation.
+do $$
+declare
+  probe record;
+  parent uuid := (select id from public.departments where name = 'CEO Office');
+  child uuid := (select id from public.departments where name = 'Finance');
+  refused boolean;
+begin
+  for probe in
+    select * from (values
+      ('platform_admin', 'plat@navgurukul.org', false),
+      ('platform_ops',   'plops@navgurukul.org', false),
+      ('pnc_ops',        'ops@navgurukul.org',  false),
+      ('employee (R)',   'r@navgurukul.org',    false),
+      ('pnc_admin',      'pa@navgurukul.org',   true),
+      ('super_admin',    'sa@navgurukul.org',   true)
+    ) as t(persona, email, may)
+  loop
+    perform set_config('request.jwt.claims', pg_temp.claims(probe.email), false);
+    execute 'set role authenticated';
+    refused := false;
+    begin
+      update public.departments set parent_id = parent where id = child;
+      -- A policy that filters the row out changes nothing and raises nothing.
+      if not found then refused := true; end if;
+    exception when insufficient_privilege then
+      refused := true;
+    end;
+    execute 'reset role';
+    update public.departments set parent_id = null where id = child;
+
+    if refused = probe.may then
+      insert into pg_temp.failures values (
+        probe.persona, 'departments.parent_id',
+        case when probe.may then 'may nest teams' else 'refused' end, 0);
+    end if;
+  end loop;
+end $$;
+reset role;
+do $$ begin perform set_config('request.jwt.claims', '', false); end $$;
+
 -------------------------------------------------------------------------
 -- Verdict
 -------------------------------------------------------------------------
