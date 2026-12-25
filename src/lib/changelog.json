@@ -1,5 +1,17 @@
 [
   {
+    "version": "2.30.01",
+    "date": "2026-12-25",
+    "title": "Preserve Allow and Cancel decisions",
+    "type": "patch",
+    "changes": [
+      {
+        "category": "Fixes",
+        "description": "Allow now approves the org-directory connector's sign-in request."
+      }
+    ]
+  },
+  {
     "version": "2.30.00",
     "date": "2026-12-25",
     "title": "Read-only org-directory MCP server and OAuth consent (#258)",
