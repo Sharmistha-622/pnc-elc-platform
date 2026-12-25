@@ -53,6 +53,18 @@ Two things are deliberately separate:
 `Edit` = read and write · `View` = read only · `Own` / `Own team` = scoped to
 self or reportees · `—` = no access.
 
+**One thing every staff member sees: a colleague's work email.** The General
+column above is about the `employees` table, which stays scoped as it says.
+Beside it sits `public.directory`, a view every staff session may read, and it
+carries name, team, designation, seniority level and **work email** for
+everyone, however the row above scopes the table. Decided by the owner on
+21 Dec 2026: the work address is as open inside the organisation as the
+Google Workspace address book and Slack, where a colleague can already look it
+up. It is the work address only — personal email, phone number, ID numbers,
+bank details, salary and written feedback are not in the view and keep exactly
+the access the matrix gives them, and the view is still shut to anyone who is
+not staff (`202612251200_directory_work_email.sql`).
+
 ## Staged and vault-native
 
 Two resources are born in the vault and never touch core: **bank details**
@@ -126,11 +138,11 @@ repeats them (`202611071010_dpdp_settings.sql`).
 ## Team charts
 
 Two screens draw people in their teams. Both show general data only: name,
-designation, team, photo and, where allowed, work email.
+designation, team, seniority level, work email and photo.
 
 | Feature | Roles | Reaches |
 |---|---|---|
-| `myTeam` | every staff role | **My Team** (`/my-team`): the viewer and everyone below them in the reporting line, at any depth, read from `public.directory`. An indirect report's email (and so their photo) is not shown: the directory gives an email only to the person, their manager and their direct reports |
+| `myTeam` | every staff role | **My Team** (`/my-team`): the viewer and everyone below them in the reporting line, at any depth, read from `public.directory`, which carries a work email for every row a staff session reads (21 Dec 2026). Photos are matched by email, so they now appear for an indirect report too |
 | `orgChart` | Super Admin, PnC Admin | **Org Chart** (`/org-chart`): everyone active in the organisation, read from `employees`, which RLS already opens to both roles in full |
 | `teamStructure` | Super Admin, PnC Admin | Changing the shape of the organisation: creating a sub-team from a team header on the Org Chart, and moving a person into a team (`employees.department_id`) from **Users & Roles**. No route of its own — `POST`/`PATCH /api/departments` and `updateUserAllocations` check it, and the trigger `departments_parent_roles` repeats it in the database for `departments.parent_id` |
 
@@ -255,6 +267,7 @@ Admin.
 | 4 | Signing | **Signed on the platform; Form 11 uploaded.** The offer and the agreement are signed in the candidate portal: the candidate draws a signature or uploads an image of one, and the server records the time, network address and user agent. EPF Form 11 is signed on paper and uploaded. | 2026-11-11 |
 | 5 | Account creation | **ELC creates the Google Workspace account; Slack is recorded.** The platform creates the Workspace account and sends the login details (#152), with a manual path for when that fails. Slack accounts stay manual, and the platform records who made them. Every step is audit-logged with who did it (the system, or a person by name and email) and when. How the login details are sent still has to be squared with onboarding decisions B and D, which keep credential emails manual (`docs/onboarding-decisions.md`). | 2026-11-11 |
 | 8 | Group count | **Seven:** Owner, PnC, Finance, Leadership, Platform, Line, Lifecycle, as the matrix and the code already have. The source document's "six" was a miscount. | 2026-11-11 |
+| 10 | Who may see a colleague's work email | **Every staff member.** `public.directory` returns the work email on every row a staff session reads, instead of only the caller's own, their manager's and their reports'. The reason is that the same address is already in the Google Workspace address book and in Slack, so withholding it in ELC bought nothing and left blanks on My Team. The work address only: personal email, phone, ID numbers, bank details, salary and feedback are untouched, and the view is still shut to anyone who is not staff. | 2026-12-21 |
 
 #1 and #2 were answered the same way, and became one mechanism — see
 `src/lib/vault/sealing.ts`.

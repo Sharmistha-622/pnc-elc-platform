@@ -266,8 +266,11 @@ end $$;
 -- How much of the directory each person sees
 -------------------------------------------------------------------------
 -- R and X see their own record only; M sees their own and R's. In the
--- directory everyone sees every name, and an email only for themselves, their
--- manager and their reports.
+-- directory everyone sees every name and every work email: that was decided
+-- on 21 Dec 2026 (202612251200_directory_work_email.sql), because the work
+-- address is as open inside the organisation as the Workspace address book it
+-- comes from. What stays shut is the `employees` table itself, which is why
+-- the first four checks still differ from the last four.
 create function pg_temp.seen_as(p_email text, p_sql text) returns bigint
   language plpgsql as $$
 declare n bigint;
@@ -287,9 +290,12 @@ declare
     ['m@navgurukul.org', 'select count(*) from public.employees', '2', 'manager (M) reads their own and their report''s'],
     ['ops@navgurukul.org', 'select count(*) from public.employees', '4', 'pnc_ops reads every record'],
     ['r@navgurukul.org', 'select count(*) from public.directory', '4', 'employee (R) sees every name'],
-    ['r@navgurukul.org', 'select count(*) from public.directory where email is not null', '2', 'employee (R) sees their own and their manager''s email only'],
-    ['x@navgurukul.org', 'select count(*) from public.directory where email is not null', '1', 'peer (X) sees only their own email'],
-    ['m@navgurukul.org', 'select count(*) from public.directory where email is not null', '2', 'manager (M) sees their own and their report''s email only']
+    ['r@navgurukul.org', 'select count(*) from public.directory where email is not null', '4', 'employee (R) sees every work email'],
+    ['x@navgurukul.org', 'select count(*) from public.directory where email is not null', '4', 'peer (X) sees every work email'],
+    ['m@navgurukul.org', 'select count(*) from public.directory where email is not null', '4', 'manager (M) sees every work email'],
+    -- The widening is the directory's alone: the table behind it is as shut
+    -- as it was, so no email arrives by reading `employees` directly.
+    ['x@navgurukul.org', 'select count(*) from public.employees where email is not null', '1', 'peer (X) still reads one row of the employees table']
   ];
   got bigint;
 begin
