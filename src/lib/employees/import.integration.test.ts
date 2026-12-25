@@ -201,4 +201,37 @@ describe.skipIf(!PGRST)('employee import, against the database', () => {
     expect(rows.get('imp.intern@navgurukul.org')!.manager_id).toBe(rows.get('imp.joiner@navgurukul.org')!.id)
     expect(session.audit).toMatchObject([{ changes: [{ field: 'manager_email', from: 'imp.lead@navgurukul.org', to: 'imp.joiner@navgurukul.org' }] }])
   })
+
+  it('sets the designation and the seniority level, and refuses a level nobody has created', async () => {
+    const level = await admin.from('seniority_levels').insert({ name: 'Imported Lead', rank: 97 }).select('id').single()
+    expect(level.error).toBeNull()
+
+    as(PNC_ADMIN, 'pnc_admin')
+    const bad = await actions.previewEmployeeImport(
+      'email,designation,seniority_level\nimp.intern@navgurukul.org,Fellow,Not A Level\n'
+    )
+    expect(bad.ok && bad.plan.rows[0].errors).toEqual([
+      'No seniority level called "Not A Level". Add it in Data Management \u2192 Seniority Levels first.',
+    ])
+    expect(bad.ok && bad.plan.counts.error).toBe(1)
+
+    const res = await actions.runEmployeeImport(
+      'email,designation,seniority_level\nimp.intern@navgurukul.org,Fellow,Imported Lead\n'
+    )
+    expect(res).toEqual({ ok: true, created: 0, updated: 1, unchanged: 0 })
+    const { data } = await admin
+      .from('employees')
+      .select('designation, seniority_level_id')
+      .eq('email', 'imp.intern@navgurukul.org')
+      .single()
+    expect(data).toEqual({ designation: 'Fellow', seniority_level_id: level.data!.id })
+    expect(session.audit).toMatchObject([
+      {
+        changes: [
+          { field: 'designation', from: null, to: 'Fellow' },
+          { field: 'seniority_level', from: null, to: 'Imported Lead' },
+        ],
+      },
+    ])
+  })
 })
