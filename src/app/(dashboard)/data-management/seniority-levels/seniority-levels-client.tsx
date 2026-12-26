@@ -3,8 +3,9 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
-import { ArrowLeft, Archive, Layers, Loader2, Pencil, Plus, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Archive, Layers, Loader2, Pencil, Plus, RotateCcw, Search } from 'lucide-react';
 
+import { DataTablePagination } from '@/components/shared/data-table-pagination';
 import { PageBanner } from '@/components/shared/page-banner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,6 +19,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -59,9 +67,33 @@ export function SeniorityLevelsClient({ initialLevels, canEdit }: SeniorityLevel
   const [isOpen, setOpen] = useState(false);
   const [isSaving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'archived'>('all');
+  const [pageIndex, setPageIndex] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const ordered = useMemo(() => [...levels].sort((a, b) => a.rank - b.rank), [levels]);
   const activeCount = ordered.filter((l) => !l.is_archived).length;
+
+  // Rank is the sort key throughout, so filtering and paging never reorder the
+  // list: page two carries on down the ranks rather than starting again.
+  const filtered = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    return ordered.filter((level) => {
+      if (statusFilter === 'active' && level.is_archived) return false;
+      if (statusFilter === 'archived' && !level.is_archived) return false;
+      if (!needle) return true;
+      return (
+        level.name.toLowerCase().includes(needle) ||
+        (level.description ?? '').toLowerCase().includes(needle)
+      );
+    });
+  }, [ordered, searchQuery, statusFilter]);
+
+  const paged = useMemo(() => {
+    const start = (pageIndex - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, pageIndex, pageSize]);
 
   const reload = async () => {
     const res = await fetch('/api/seniority-levels');
@@ -150,7 +182,7 @@ export function SeniorityLevelsClient({ initialLevels, canEdit }: SeniorityLevel
   };
 
   return (
-    <div className="flex flex-1 flex-col gap-6 p-4 md:p-6 lg:p-8 max-w-5xl mx-auto w-full pb-20 animate-in fade-in duration-300">
+    <div className="flex flex-1 flex-col gap-6 p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-20 animate-in fade-in duration-300">
       <PageBanner
         title="Seniority Levels"
         description="How senior a role is in the organisation, most senior first. Used for decision rights and for reading the org chart — not a pay band."
@@ -179,7 +211,43 @@ export function SeniorityLevelsClient({ initialLevels, canEdit }: SeniorityLevel
         </p>
       ) : null}
 
-      <div className="rounded-lg border border-border bg-card/60 shadow-xs overflow-hidden">
+      {/* Search and Action Bar */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 bg-card/60 backdrop-blur-md p-2.5 rounded-lg border border-border shadow-xs">
+        <div className="flex flex-1 flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+            <Input
+              type="text"
+              placeholder="Search by level or what it means..."
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPageIndex(1);
+              }}
+              className="pl-8 h-8 text-xs rounded-lg"
+            />
+          </div>
+
+          <Select
+            value={statusFilter}
+            onValueChange={(val: 'all' | 'active' | 'archived') => {
+              setStatusFilter(val);
+              setPageIndex(1);
+            }}
+          >
+            <SelectTrigger className="w-full sm:w-[130px] h-8 text-xs rounded-lg bg-card">
+              <SelectValue placeholder="All Statuses" />
+            </SelectTrigger>
+            <SelectContent className="rounded-lg text-xs">
+              <SelectItem value="all" className="rounded-lg">All Statuses</SelectItem>
+              <SelectItem value="active" className="rounded-lg">Active Only</SelectItem>
+              <SelectItem value="archived" className="rounded-lg">Archived Only</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-border bg-card/60 backdrop-blur-md shadow-xs overflow-hidden">
         <Table>
           <TableHeader className="bg-muted/40">
             <TableRow>
@@ -193,14 +261,16 @@ export function SeniorityLevelsClient({ initialLevels, canEdit }: SeniorityLevel
             </TableRow>
           </TableHeader>
           <TableBody>
-            {ordered.length === 0 ? (
+            {filtered.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={canEdit ? 5 : 4} className="h-40 text-center text-xs text-muted-foreground">
-                  No levels yet. {canEdit ? 'Add the most senior one first.' : 'P&C have not added any yet.'}
+                  {ordered.length === 0
+                    ? `No levels yet. ${canEdit ? 'Add the most senior one first.' : 'P&C have not added any yet.'}`
+                    : 'No level matches that search.'}
                 </TableCell>
               </TableRow>
             ) : (
-              ordered.map((level) => (
+              paged.map((level) => (
                 <TableRow key={level.id} className="transition-colors hover:bg-muted/40">
                   <TableCell className="px-3 py-2 text-sm font-semibold tabular-nums">{level.rank}</TableCell>
                   <TableCell className="px-3 py-2 text-sm font-medium">{level.name}</TableCell>
@@ -246,6 +316,16 @@ export function SeniorityLevelsClient({ initialLevels, canEdit }: SeniorityLevel
             )}
           </TableBody>
         </Table>
+
+        <DataTablePagination
+          pageIndex={pageIndex}
+          pageSize={pageSize}
+          totalItems={filtered.length}
+          pageSizeOptions={[10, 25, 50, 100]}
+          onPageChange={setPageIndex}
+          onPageSizeChange={setPageSize}
+          itemLabel="levels"
+        />
       </div>
 
       <p className="text-xs text-muted-foreground">
