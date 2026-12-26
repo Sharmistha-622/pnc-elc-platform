@@ -10,8 +10,10 @@
 --      is never touched. Returns how many people moved, and writes one
 --      `employee_audit_log` row for each of them.
 --   2. Three triggers that keep that true as the data changes:
---      - `departments_hod_sweep`: a department's head was set or cleared.
---      - `employees_hod_claim`:   someone joined, or moved team.
+--      - `departments_hod_sweep`: a department's head was set or cleared, or
+--        it was nested somewhere else, so a headless team inherits a
+--        different head.
+--      - `employees_hod_claim`:   someone joined, moved team, or came back.
 --      - `employees_hod_vacate`:  a head left, or moved out of the team they
 --                                 head, so that team has no head again.
 --   3. A one-time clearing of any department whose recorded head had already
@@ -31,9 +33,12 @@
 --     (202611071090_server_written_logs.sql). It therefore checks the caller
 --     itself: only Super Admin and PnC Admin (`teamStructure` in
 --     src/lib/role-constants.ts), never an OAuth client token. It also answers
---     where there is no session (service role, SQL Editor, this migration),
---     and from inside a trigger, where the write that fired it has already
---     passed the policies on `departments` or `employees`.
+--     where there is no session (SQL Editor, this migration), and from inside
+--     a trigger, where the write that fired it has already passed the
+--     policies on `departments` or `employees`. EXECUTE is revoked from every
+--     session role as well: nothing calls it directly, and that check stands
+--     down inside a trigger, so a session that could execute it could attach
+--     it to a table of its own and sweep any department as the owner.
 --   - The three trigger functions are `security definer` for the same audit
 --     write, and because the person who may edit an employee record is not
 --     always the person who may edit `departments`. Their caller check is the
@@ -145,11 +150,18 @@ $$;
 comment on function public.apply_hod_sweep(uuid) is
   'Writes the reporting lines a department head claims (hod_claim_set), audits each move, and returns how many people moved.';
 
-revoke all on function public.apply_hod_sweep(uuid) from public, anon;
-grant execute on function public.apply_hod_sweep(uuid) to authenticated, service_role;
+-- Nobody but the owner may call it. Nothing in the app calls it directly —
+-- it is reached only through the three triggers below — and its own role
+-- check stands down inside a trigger, so a session that could execute it
+-- could attach it to a table of its own and sweep any department as the
+-- owner. `authenticated` and `service_role` are named because Supabase's
+-- default privileges grant execute on every new function in `public` to all
+-- three. The triggers below keep firing: EXECUTE is checked when a trigger is
+-- created, not when it fires.
+revoke all on function public.apply_hod_sweep(uuid) from public, anon, authenticated, service_role;
 
 -------------------------------------------------------------------------
--- 2. A department's head was set or cleared
+-- 2. A department's head was set or cleared, or the team moved
 -------------------------------------------------------------------------
 create or replace function public.departments_hod_sweep() returns trigger
   language plpgsql security definer
@@ -171,13 +183,19 @@ $$;
 -- when a trigger is created, not when it fires.
 revoke all on function public.departments_hod_sweep() from public, anon, authenticated, service_role;
 
+-- `parent_id` as well as `head_of_department_id`: a headless team inherits
+-- the head of the department above it, so nesting it somewhere else changes
+-- who its people report to just as surely as naming a head does. On insert
+-- too, for a team created with a head already on it. A column list is safe
+-- here — unlike on `employees` — because the sweep writes `employees` and
+-- never `departments`, so it cannot re-enter through its own write.
 drop trigger if exists departments_hod_sweep on public.departments;
 create trigger departments_hod_sweep
-  after update of head_of_department_id on public.departments
+  after insert or update of head_of_department_id, parent_id on public.departments
   for each row execute function public.departments_hod_sweep();
 
 -------------------------------------------------------------------------
--- 3. Someone joined, or moved team
+-- 3. Someone joined, moved team, or came back
 -------------------------------------------------------------------------
 create or replace function public.employees_hod_claim() returns trigger
   language plpgsql security definer
@@ -189,15 +207,20 @@ declare
   v_department text;
   v_claimed boolean;
 begin
-  -- Only a real change of team is interesting. This is also the recursion
-  -- guard: the write at the end of this function, and `apply_hod_sweep`'s,
-  -- set `manager_id` and `manager_source` and leave `department_id` alone, so
-  -- they stop here. The trigger cannot carry an `update of department_id`
-  -- column list instead, because a move is often written as `team` alone and
-  -- `employees_sync_department` (202611111500_team_tree.sql) derives
-  -- `department_id` from it in a BEFORE trigger — a column list reads the
-  -- statement, not the row, and would miss every such move.
-  if tg_op = 'UPDATE' and new.department_id is not distinct from old.department_id then
+  -- Only a real change of team, or of whether they are here at all, is
+  -- interesting: someone re-activated inside a headed team has not moved, and
+  -- is claimed on that status change alone. This is also the recursion guard:
+  -- the write at the end of this function, and `apply_hod_sweep`'s, set
+  -- `manager_id` and `manager_source` and leave `department_id` and `status`
+  -- alone, so they stop here. The trigger cannot carry an
+  -- `update of department_id, status` column list instead, because a move is
+  -- often written as `team` alone and `employees_sync_department`
+  -- (202611111500_team_tree.sql) derives `department_id` from it in a BEFORE
+  -- trigger — a column list reads the statement, not the row, and would miss
+  -- every such move.
+  if tg_op = 'UPDATE'
+     and new.department_id is not distinct from old.department_id
+     and new.status is not distinct from old.status then
     return null;
   end if;
 
