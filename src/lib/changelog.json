@@ -1,5 +1,25 @@
 [
   {
+    "version": "2.31.00",
+    "date": "2026-12-26",
+    "title": "Team descriptions and employment type in the connector, and the team tree on Departments",
+    "type": "minor",
+    "changes": [
+      {
+        "category": "Features",
+        "description": "the Claude org-directory connector now reports what each team does and each person's employment type."
+      },
+      {
+        "category": "Features",
+        "description": "Departments shows teams and sub-teams as one expandable tree, and a team can be added inside another from there."
+      },
+      {
+        "category": "Improvements",
+        "description": "Seniority levels gains the search, filter and pagination the other Data Management screens have."
+      }
+    ]
+  },
+  {
     "version": "2.30.01",
     "date": "2026-12-25",
     "title": "Preserve Allow and Cancel decisions",
