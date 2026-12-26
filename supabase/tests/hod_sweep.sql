@@ -355,24 +355,44 @@ create function pg_temp.sweep_logs(p_employee_id uuid) returns bigint
      and a.action = 'employee.manager_set_by_department_head'
 $$;
 
--- The sweep writes manager_id and manager_source. If either were in
--- employees_hod_claim's `update of` list, its own write would fire it again.
+-- A move is often written as `team` alone, and employees_sync_department
+-- derives department_id from it in a BEFORE trigger. `update of` reads the
+-- statement, not the finished row, so neither employees trigger may carry a
+-- column list or it would miss every such move. (The guard against the
+-- sweep's own write re-firing the claim trigger is inside the function; the
+-- rule below it, and the audit counts, are what assert that.)
 do $$
 declare
-  watched text;
+  claim_def  text;
+  vacate_def text;
 begin
-  select coalesce(
-           (select string_agg(a.attname, ',' order by a.attname)
-              from pg_attribute a
-             where a.attrelid = t.tgrelid
-               and a.attnum = any (t.tgattr::int2[])),
-           'every column')
-    into watched
-    from pg_trigger t
-   where t.tgrelid = 'public.employees'::regclass
-     and t.tgname = 'employees_hod_claim';
-  if watched is distinct from 'department_id' then
-    raise exception 'hod probe: employees_hod_claim watches % — a sweep write would re-fire it', watched;
+  select pg_get_triggerdef(t.oid) into claim_def from pg_trigger t
+   where t.tgrelid = 'public.employees'::regclass and t.tgname = 'employees_hod_claim';
+  select pg_get_triggerdef(t.oid) into vacate_def from pg_trigger t
+   where t.tgrelid = 'public.employees'::regclass and t.tgname = 'employees_hod_vacate';
+  if claim_def is null or vacate_def is null then
+    raise exception 'hod probe: a head-of-department trigger is not attached to employees';
+  end if;
+  if claim_def ~* 'update +of' or vacate_def ~* 'update +of' then
+    raise exception 'hod probe: a head-of-department trigger watches a column list, so a move written as team alone would miss it (% / %)',
+      claim_def, vacate_def;
+  end if;
+end $$;
+
+-- No session may attach these to a table of its own: they run as the owner
+-- and write employees, so that would be an RLS bypass.
+do $$
+declare
+  leaked text;
+begin
+  select string_agg(p.proname, ', ' order by p.proname) into leaked
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public'
+     and p.proname in ('departments_hod_sweep', 'employees_hod_claim', 'employees_hod_vacate')
+     and (has_function_privilege('authenticated', p.oid, 'execute')
+          or has_function_privilege('anon', p.oid, 'execute'));
+  if leaked is not null then
+    raise exception 'hod probe: a session may attach a head-of-department trigger function to its own table: %', leaked;
   end if;
 end $$;
 
@@ -482,6 +502,28 @@ begin
      or a.changes -> 'manager_id' ->> 'to' <> '00000000-0000-0000-0000-00000000ea01' then
     raise exception 'hod probe: the sweep''s audit row recorded the change as %', a.changes;
   end if;
+end $$;
+
+-- Writing a reporting line by hand must not re-enter the claim trigger. The
+-- trigger now watches every update, so this is the guard that keeps the
+-- sweep's own write from firing it: if it re-fired, the line below would be
+-- pulled back to the head and audited a second time.
+do $$
+declare
+  got text;
+  logged bigint;
+begin
+  update public.employees
+     set manager_id = '00000000-0000-0000-0000-00000000ea05', manager_source = 'department_head'
+   where id = '00000000-0000-0000-0000-00000000ea02';
+  got := pg_temp.line('00000000-0000-0000-0000-00000000ea02');
+  logged := pg_temp.sweep_logs('00000000-0000-0000-0000-00000000ea02');
+  if got <> '00000000-0000-0000-0000-00000000ea05 department_head' or logged <> 1 then
+    raise exception 'hod probe: writing a line re-entered the claim trigger (got %, % audit rows)', got, logged;
+  end if;
+  -- Back to what the rules below expect.
+  update public.employees set manager_id = '00000000-0000-0000-0000-00000000ea01'
+   where id = '00000000-0000-0000-0000-00000000ea02';
 end $$;
 
 -- Sweep two: Probe Sub Headed gets its own head, who sits in another team.
@@ -606,6 +648,46 @@ begin
   end if;
 end $$;
 
+-- A move written as `team` alone still re-points the line. Most callers write
+-- it that way (src/lib/employees/syncDepartment.ts omits department_id when
+-- no id was passed); employees_sync_department derives department_id from the
+-- name before the claim trigger runs.
+do $$
+declare
+  got text;
+  landed text;
+begin
+  update public.employees set team = 'Probe Org'
+   where id = '00000000-0000-0000-0000-00000000ea09';
+  select coalesce(e.department_id::text, 'none') into landed
+    from public.employees e where e.id = '00000000-0000-0000-0000-00000000ea09';
+  got := pg_temp.line('00000000-0000-0000-0000-00000000ea09');
+  if landed <> '00000000-0000-0000-0000-0000000000e1' then
+    raise exception 'hod probe: a move written as team alone did not set the team (got %)', landed;
+  end if;
+  if got <> '00000000-0000-0000-0000-00000000ea01 department_head' then
+    raise exception 'hod probe: a move written as team alone left a stale reporting line (got %)', got;
+  end if;
+end $$;
+
+-- And a head who leaves the team they head that way stops heading it.
+do $$
+declare
+  still_head uuid;
+begin
+  update public.employees set department_id = '00000000-0000-0000-0000-0000000000e2'
+   where id = '00000000-0000-0000-0000-00000000ea09';
+  update public.departments set head_of_department_id = '00000000-0000-0000-0000-00000000ea09'
+   where id = '00000000-0000-0000-0000-0000000000e2';
+  update public.employees set team = 'Probe Org'
+   where id = '00000000-0000-0000-0000-00000000ea09';
+  select head_of_department_id into still_head
+    from public.departments where id = '00000000-0000-0000-0000-0000000000e2';
+  if still_head is not null then
+    raise exception 'hod probe: a head who moved out by team alone kept the headship';
+  end if;
+end $$;
+
 -- Out of every team: the head that set the line no longer applies.
 do $$
 declare
@@ -648,6 +730,27 @@ begin
   moved := public.apply_hod_sweep('00000000-0000-0000-0000-0000000000e4');
   if moved <> 0 then
     raise exception 'hod probe: an empty department moved % people', moved;
+  end if;
+end $$;
+
+-- The trigger functions are executable by nobody but their owner. That must
+-- not stop the triggers firing for an ordinary PnC write, which is the whole
+-- reason a trigger function may be locked down: EXECUTE is checked when a
+-- trigger is created, not when it fires.
+do $$
+declare
+  got text;
+begin
+  perform set_config('request.jwt.claims',
+    '{"sub": "00000000-0000-0000-0000-00000000fa01", "role": "authenticated"}', true);
+  set local role authenticated;
+  update public.employees set department_id = '00000000-0000-0000-0000-0000000000e1'
+   where id = '00000000-0000-0000-0000-00000000ea09';
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  got := pg_temp.line('00000000-0000-0000-0000-00000000ea09');
+  if got <> '00000000-0000-0000-0000-00000000ea01 department_head' then
+    raise exception 'hod probe: a PnC Admin write did not fire the claim trigger (got %)', got;
   end if;
 end $$;
 

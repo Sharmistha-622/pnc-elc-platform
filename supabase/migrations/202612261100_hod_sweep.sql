@@ -36,9 +36,12 @@
 --     passed the policies on `departments` or `employees`.
 --   - The three trigger functions are `security definer` for the same audit
 --     write, and because the person who may edit an employee record is not
---     always the person who may edit `departments`. A function returning
---     `trigger` cannot be called any other way than by its trigger, so its
---     own caller check *is* the policy on the write that fires it.
+--     always the person who may edit `departments`. Their caller check is the
+--     policy on the write that fires them — which only holds while nobody
+--     else can attach them to a table of their own, so EXECUTE is revoked
+--     from every session role on all three. The triggers created here keep
+--     firing regardless: EXECUTE is checked when a trigger is created, not
+--     when it fires.
 --   - All four set `search_path`.
 --
 -- Safe to re-run: every function and trigger is replaced in place, the sweep
@@ -160,6 +163,14 @@ begin
 end
 $$;
 
+-- Nobody may attach this to a table of their own. It runs as the owner and
+-- writes `employees`, so a new trigger on a table the caller controls would
+-- be an RLS bypass. `authenticated` and `service_role` are named too, because
+-- Supabase's default privileges grant execute on every new function in
+-- `public` to all three. Existing triggers keep firing: EXECUTE is checked
+-- when a trigger is created, not when it fires.
+revoke all on function public.departments_hod_sweep() from public, anon, authenticated, service_role;
+
 drop trigger if exists departments_hod_sweep on public.departments;
 create trigger departments_hod_sweep
   after update of head_of_department_id on public.departments
@@ -178,6 +189,18 @@ declare
   v_department text;
   v_claimed boolean;
 begin
+  -- Only a real change of team is interesting. This is also the recursion
+  -- guard: the write at the end of this function, and `apply_hod_sweep`'s,
+  -- set `manager_id` and `manager_source` and leave `department_id` alone, so
+  -- they stop here. The trigger cannot carry an `update of department_id`
+  -- column list instead, because a move is often written as `team` alone and
+  -- `employees_sync_department` (202611111500_team_tree.sql) derives
+  -- `department_id` from it in a BEFORE trigger — a column list reads the
+  -- statement, not the row, and would miss every such move.
+  if tg_op = 'UPDATE' and new.department_id is not distinct from old.department_id then
+    return null;
+  end if;
+
   if new.status is distinct from 'active' then
     return null;
   end if;
@@ -204,8 +227,8 @@ begin
     return null;
   end if;
 
-  -- `manager_id` and `manager_source` are not in this trigger's `update of`
-  -- list, so this write does not fire it again. The probe asserts that.
+  -- This write leaves `department_id` alone, so the guard at the top of this
+  -- function stops it firing again. The probe asserts that.
   update public.employees
      set manager_id = v_head,
          manager_source = 'department_head',
@@ -237,9 +260,11 @@ begin
 end
 $$;
 
+revoke all on function public.employees_hod_claim() from public, anon, authenticated, service_role;
+
 drop trigger if exists employees_hod_claim on public.employees;
 create trigger employees_hod_claim
-  after insert or update of department_id on public.employees
+  after insert or update on public.employees
   for each row execute function public.employees_hod_claim();
 
 -------------------------------------------------------------------------
@@ -271,10 +296,20 @@ begin
 end
 $$;
 
+revoke all on function public.employees_hod_vacate() from public, anon, authenticated, service_role;
+
+-- `when` rather than `update of status, department_id`: a move is often
+-- written as `team` alone, and `employees_sync_department` derives
+-- `department_id` from it before this runs. A column list would miss that;
+-- the `when` clause reads the finished row. It also keeps this off every
+-- unrelated update, including the sweep's own writes.
 drop trigger if exists employees_hod_vacate on public.employees;
 create trigger employees_hod_vacate
-  after update of status, department_id on public.employees
-  for each row execute function public.employees_hod_vacate();
+  after update on public.employees
+  for each row
+  when (new.status is distinct from old.status
+        or new.department_id is distinct from old.department_id)
+  execute function public.employees_hod_vacate();
 
 -------------------------------------------------------------------------
 -- 5. Heads who had already left
