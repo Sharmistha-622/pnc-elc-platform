@@ -70,7 +70,7 @@ export function createOrgDirectoryMcpServer(
     {
       title: 'Find person',
       description:
-        'Look up active staff by name or work email (case-insensitive, partial match, up to 10 people). Returns name, work email, designation, team with full path, seniority level and rank, manager, and whether they head a team.',
+        'Look up active staff by name or work email (case-insensitive, partial match, up to 10 people). Returns name, work email, designation, employment type, team with full path, seniority level and rank, manager, and whether they head a team.',
       inputSchema: {
         query: z.string().min(1).max(200).describe('Name or work email (full or partial)'),
       },
@@ -158,7 +158,7 @@ export function createOrgDirectoryMcpServer(
     {
       title: 'Organisation structure',
       description:
-        'Return the full team and sub-team hierarchy with each team’s full path, parent team, team head, direct member count, and rolled-up headcount.',
+        'Return the full team and sub-team hierarchy with each team’s full path, parent team, what the team does, team head, direct member count, and rolled-up headcount.',
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async () => {
