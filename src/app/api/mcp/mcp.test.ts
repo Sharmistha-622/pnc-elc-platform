@@ -16,6 +16,7 @@ import { handleMcpRequest } from './route'
 
 const EXPECTED_PERSON_KEYS = [
   'designation',
+  'employment_type',
   'heads_team',
   'manager',
   'name',
@@ -25,6 +26,7 @@ const EXPECTED_PERSON_KEYS = [
 ]
 
 const EXPECTED_TEAM_NODE_KEYS = [
+  'description',
   'head',
   'headcount',
   'member_count',
@@ -55,6 +57,7 @@ const DEPARTMENTS: RawDepartmentRow[] = [
     parent_id: null,
     head_of_department_id: 'emp-rohan',
     is_archived: false,
+    description: '  Engineering and platform services.  ', // Trimmed on the way out.
   },
   {
     id: 'dept-platform',
@@ -62,6 +65,7 @@ const DEPARTMENTS: RawDepartmentRow[] = [
     parent_id: 'dept-tech',
     head_of_department_id: 'emp-gone', // Exited head — must resolve to null!
     is_archived: false,
+    description: '   ', // Blank is reported as null, never as an empty string.
   },
   {
     id: 'dept-ops',
@@ -116,6 +120,7 @@ const DIRECTORY_ROWS: (RawDirectoryRow & Record<string, unknown>)[] = [
     seniority_level: 'Lead',
     seniority_rank: 2,
     employee_type_id: 'fte-id',
+    employment_type: '  Full-Time Employee (FTE)  ', // Trimmed on the way out.
   },
   {
     id: 'emp-rohan',
@@ -487,7 +492,7 @@ describe('/api/mcp tools, read-only annotations, and exact output shapes', () =>
     }
   })
 
-  it('find_person returns only the 7 permitted fields, hides exited staff, and caps at 10', async () => {
+  it('find_person returns only the 8 permitted fields, hides exited staff, and caps at 10', async () => {
     const found = await callTool('find_person', { query: 'meera' })
     expect(found.matches).toHaveLength(1)
     assertExactPersonShape(found.matches[0])
@@ -495,6 +500,7 @@ describe('/api/mcp tools, read-only annotations, and exact output shapes', () =>
       name: 'Meera Nair',
       work_email: 'meera@org.example.com',
       designation: 'Program Lead',
+      employment_type: 'Full-Time Employee (FTE)',
       team: { name: 'Alumni Growth', path: 'CEO Office \u203a Alumni Growth' },
       seniority_level: { name: 'Lead', rank: 2 },
       manager: { name: 'Asha Rao', work_email: 'asha@org.example.com' },
@@ -619,6 +625,7 @@ describe('/api/mcp tools, read-only annotations, and exact output shapes', () =>
       name: 'Tech',
       path: 'Tech',
       parent: null,
+      description: 'Engineering and platform services.',
       head: { name: 'Rohan Das', work_email: 'rohan@org.example.com' },
       member_count: 1,
       headcount: 2, // Rohan + Kiran Sen (exited Vikram excluded!)
@@ -627,6 +634,7 @@ describe('/api/mcp tools, read-only annotations, and exact output shapes', () =>
           name: 'Platform',
           path: 'Tech \u203a Platform',
           parent: 'Tech',
+          description: null,
           head: null, // Exited head `emp-gone` suppressed!
           member_count: 1,
           headcount: 1,
