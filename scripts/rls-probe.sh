@@ -25,6 +25,7 @@ for f in "${ROOT}"/supabase/migrations/*.sql; do
 done
 
 psql_ -d "${DB}" -f "${ROOT}/supabase/tests/team_tree.sql"
+psql_ -d "${DB}" -f "${ROOT}/supabase/tests/hod_sweep.sql"
 psql_ -d "${DB}" -f "${ROOT}/supabase/tests/rls_probe.sql"
 echo "RLS probe passed: every persona sees exactly what the matrix allows."
 psql_ -d postgres -c "drop database ${DB}"

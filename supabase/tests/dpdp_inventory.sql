@@ -262,6 +262,7 @@ insert into dpdp_inventory (store, table_name, column_name, class, staged, perso
   ('core', 'employees', 'created_at', 'meta', false, true),
   ('core', 'employees', 'updated_at', 'meta', false, true),
   ('core', 'employees', 'manager_id', 'meta', false, true),
+  ('core', 'employees', 'manager_source', 'meta', false, true),
   ('core', 'employees', 'employee_type_id', 'meta', false, true),
   ('core', 'employees', 'appraisal_eligibility_id', 'meta', false, true),
   ('core', 'employees', 'pf_eligibility_id', 'meta', false, true),
