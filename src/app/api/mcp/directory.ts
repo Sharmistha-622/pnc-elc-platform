@@ -10,7 +10,8 @@ import type { DirectoryLookupClient } from './auth'
 //     reporting-chain link, a team head, or in a team's headcount — and asking
 //     about them returns "no match", never "they have left".
 //   - Every person in every tool response is built by `toDirectoryPerson()`,
-//     producing the exact seven fields approved in #258 §4 and nothing else.
+//     producing the exact eight fields approved for it and nothing else: the
+//     seven of #258 §4, plus `employment_type` (owner, 25 Dec 2026).
 // ============================================================================
 
 /** The exact keys allowed on any person object leaving the MCP server. */
@@ -18,6 +19,7 @@ export const DIRECTORY_PERSON_KEYS = [
   'name',
   'work_email',
   'designation',
+  'employment_type',
   'team',
   'seniority_level',
   'manager',
@@ -25,14 +27,14 @@ export const DIRECTORY_PERSON_KEYS = [
 ] as const
 
 export const DIRECTORY_SELECT =
-  'id, name, email, status, manager_id, department_id, team, designation, seniority_level, seniority_rank'
+  'id, name, email, status, manager_id, department_id, team, designation, seniority_level, seniority_rank, employment_type'
 const LEGACY_DIRECTORY_SELECT =
   'id, name, email, status, manager_id, department_id, team, designation'
 
 export const DEPARTMENTS_SELECT =
-  'id, name, parent_id, head_of_department_id, is_archived'
+  'id, name, parent_id, head_of_department_id, is_archived, description'
 const LEGACY_DEPARTMENTS_SELECT =
-  'id, name, head_of_department_id, is_archived'
+  'id, name, head_of_department_id, is_archived, description'
 
 const MISSING_COLUMN_CODES = new Set(['42703', 'PGRST204'])
 const PATH_SEPARATOR = ' \u203a '
@@ -42,6 +44,8 @@ export interface DirectoryPerson {
   name: string
   work_email: string | null
   designation: string | null
+  /** The engagement model's name ("Intern"), never a pay band. */
+  employment_type: string | null
   team: { name: string; path: string } | null
   seniority_level: { name: string; rank: number } | null
   manager: { name: string; work_email: string | null } | null
@@ -52,6 +56,8 @@ export interface OrgTeamNode {
   name: string
   path: string
   parent: string | null
+  /** What the team does, as People & Culture maintain it on the department. */
+  description: string | null
   head: { name: string; work_email: string | null } | null
   member_count: number
   headcount: number
@@ -69,6 +75,7 @@ export interface RawDirectoryRow {
   designation: string | null
   seniority_level?: string | null
   seniority_rank?: number | null
+  employment_type?: string | null
 }
 
 export interface RawDepartmentRow {
@@ -77,11 +84,13 @@ export interface RawDepartmentRow {
   parent_id?: string | null
   head_of_department_id?: string | null
   is_archived?: boolean | null
+  description?: string | null
 }
 
 interface TeamMeta {
   id: string
   name: string
+  description: string | null
   parentId: string | null
   parentName: string | null
   path: string
@@ -194,6 +203,7 @@ export function createDirectorySnapshot(
     teamsById.set(dept.id, {
       id: dept.id,
       name: cleanName,
+      description: dept.description?.trim() || null,
       parentId,
       parentName,
       path: fullPath,
@@ -295,6 +305,7 @@ export function toDirectoryPerson(
     name: row.name.trim(),
     work_email: row.email?.trim() || null,
     designation: row.designation?.trim() || null,
+    employment_type: row.employment_type?.trim() || null,
     team,
     seniority_level,
     manager,
@@ -597,6 +608,7 @@ export function queryOrgStructure(snapshot: DirectorySnapshot): { teams: OrgTeam
       name: meta.name,
       path: meta.path,
       parent: meta.parentName,
+      description: meta.description,
       head,
       member_count,
       headcount,
