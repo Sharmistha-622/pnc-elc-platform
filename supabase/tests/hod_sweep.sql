@@ -296,6 +296,23 @@ begin
   end if;
 end $$;
 
+-- The service key: no session, and not a superuser, so it needs its own grant.
+do $$
+declare
+  rows_seen bigint;
+  head_seen uuid;
+begin
+  perform set_config('request.jwt.claims', '', true);
+  set local role service_role;
+  select count(*) into rows_seen
+    from public.hod_claim_set('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-00000000ea01');
+  head_seen := public.department_head_for('00000000-0000-0000-0000-0000000000e1');
+  reset role;
+  if rows_seen = 0 or head_seen is null then
+    raise exception 'hod probe: the service role was not answered';
+  end if;
+end $$;
+
 -- anon may not call either function at all.
 do $$
 begin

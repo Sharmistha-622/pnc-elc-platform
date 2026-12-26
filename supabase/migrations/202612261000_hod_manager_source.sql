@@ -130,8 +130,8 @@ create or replace function public.hod_claim_set(p_department_id uuid, p_new_head
 $$;
 
 revoke all on function public.department_head_for(uuid) from public, anon;
-grant execute on function public.department_head_for(uuid) to authenticated;
+grant execute on function public.department_head_for(uuid) to authenticated, service_role;
 revoke all on function public.hod_claim_set(uuid, uuid) from public, anon;
-grant execute on function public.hod_claim_set(uuid, uuid) to authenticated;
+grant execute on function public.hod_claim_set(uuid, uuid) to authenticated, service_role;
 
 commit;
