@@ -14,6 +14,9 @@ const state = vi.hoisted(() => ({
   activeEmployees: new Map<string, { id: string; name: string }>(),
   created: [] as unknown[],
   updated: [] as unknown[],
+  getError: null as unknown,
+  createError: null as unknown,
+  updateError: null as unknown,
 }))
 
 const TEAM_STRUCTURE = ['super_admin', 'pnc_admin']
@@ -38,7 +41,10 @@ vi.mock('@/lib/departments/service', async () => {
   )
   return {
     ...actual,
-    getDepartments: async () => state.departments,
+    getDepartments: async () => {
+      if (state.getError) throw state.getError
+      return state.departments
+    },
     headRefusal: async (headId: unknown) => {
       if (!isUuid(headId)) return { error: 'That head of department is not valid.' }
       const emp = state.activeEmployees.get(headId)
@@ -46,21 +52,25 @@ vi.mock('@/lib/departments/service', async () => {
       return { employee: emp }
     },
     createDepartment: async (input: unknown) => {
+      if (state.createError) throw state.createError
       state.created.push(input)
       return { id: 'new', employee_count: 0, ...(input as object) }
     },
     updateDepartment: async (id: string, updates: unknown) => {
+      if (state.updateError) throw state.updateError
       state.updated.push({ id, updates })
       return { id, employee_count: 0, ...(updates as object) }
     },
     toggleArchiveDepartment: async (id: string, is_archived: boolean) => {
+      if (state.updateError) throw state.updateError
       state.updated.push({ id, updates: { is_archived } })
       return { id, is_archived, employee_count: 0 }
     },
   }
 })
 
-const { POST, PATCH } = await import('./route')
+const { GET, POST, PATCH } = await import('./route')
+const { DepartmentError } = await import('@/lib/departments/service')
 
 type Handler = (req: NextRequest) => Promise<Response>
 
@@ -90,6 +100,9 @@ beforeEach(() => {
   state.activeEmployees = new Map([[ASHA_ID, { id: ASHA_ID, name: 'Asha Rao' }]])
   state.created = []
   state.updated = []
+  state.getError = null
+  state.createError = null
+  state.updateError = null
 })
 
 describe('POST /api/departments: creating a sub-team', () => {
@@ -334,5 +347,59 @@ describe('head_of_department_id: validated and gated on teamStructure (#275)', (
       expect(await res.json()).toMatchObject({ success: false, error: REFUSED })
       expect(state.updated).toEqual([])
     }
+  })
+})
+
+describe('departments route error handling (#279)', () => {
+  const DB_DETAIL = 'relation "departments" violates constraint "departments_internal_col_chk"'
+
+  it('GET returns a generic 500 error without database details', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.getError = new Error(DB_DETAIL)
+
+    const res = await GET(new NextRequest('http://localhost/api/departments'))
+    const body = await res.json()
+
+    expect(res.status).toBe(500)
+    expect(body).toEqual({ success: false, error: 'Failed to fetch departments' })
+    expect(JSON.stringify(body)).not.toContain('departments_internal_col_chk')
+    errSpy.mockRestore()
+  })
+
+  it('POST returns a generic 500 error without database details', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.createError = new Error(DB_DETAIL)
+
+    const res = await send(POST, { name: 'Operations' })
+    const body = await res.json()
+
+    expect(res.status).toBe(500)
+    expect(body).toEqual({ success: false, error: 'Failed to create department' })
+    expect(JSON.stringify(body)).not.toContain('departments_internal_col_chk')
+    errSpy.mockRestore()
+  })
+
+  it('PATCH returns a generic 500 error without database details', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.updateError = new Error(DB_DETAIL)
+
+    const res = await send(PATCH, { id: 'd9', name: 'Finance Ops' })
+    const body = await res.json()
+
+    expect(res.status).toBe(500)
+    expect(body).toEqual({ success: false, error: 'Failed to update department' })
+    expect(JSON.stringify(body)).not.toContain('departments_internal_col_chk')
+    errSpy.mockRestore()
+  })
+
+  it('forwards mapped DepartmentError refusals with their status and message', async () => {
+    state.createError = new DepartmentError('A team called "Finance" already exists.', 409)
+
+    const res = await send(POST, { name: 'Finance' })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({
+      success: false,
+      error: 'A team called "Finance" already exists.',
+    })
   })
 })

@@ -10,6 +10,9 @@ const state = vi.hoisted(() => ({
   role: 'pnc_admin' as string,
   created: [] as unknown[],
   updated: [] as unknown[],
+  getError: null as unknown,
+  createError: null as unknown,
+  updateError: null as unknown,
 }))
 
 const ALLOWED = ['super_admin', 'pnc_admin']
@@ -29,22 +32,29 @@ vi.mock('@/lib/seniority-levels/service', async () => ({
   ...(await vi.importActual<typeof import('@/lib/seniority-levels/service')>(
     '@/lib/seniority-levels/service',
   )),
-  getSeniorityLevels: async () => [],
+  getSeniorityLevels: async () => {
+    if (state.getError) throw state.getError
+    return []
+  },
   createSeniorityLevel: async (input: unknown) => {
+    if (state.createError) throw state.createError
     state.created.push(input)
     return { id: 'new', ...(input as object) }
   },
   updateSeniorityLevel: async (id: string, updates: unknown) => {
+    if (state.updateError) throw state.updateError
     state.updated.push({ id, updates })
     return { id, ...(updates as object) }
   },
   archiveSeniorityLevel: async (id: string, is_archived: boolean) => {
+    if (state.updateError) throw state.updateError
     state.updated.push({ id, updates: { is_archived } })
     return { id, is_archived }
   },
 }))
 
-const { POST, PATCH } = await import('./route')
+const { GET, POST, PATCH } = await import('./route')
+const { SeniorityLevelError } = await import('@/lib/seniority-levels/service')
 
 type Handler = (req: NextRequest) => Promise<Response>
 
@@ -60,6 +70,9 @@ beforeEach(() => {
   state.role = 'pnc_admin'
   state.created = []
   state.updated = []
+  state.getError = null
+  state.createError = null
+  state.updateError = null
 })
 
 describe('POST /api/seniority-levels', () => {
@@ -149,5 +162,46 @@ describe('PATCH /api/seniority-levels', () => {
       expect(res.status).toBe(400)
       expect(state.updated).toEqual([])
     }
+  })
+})
+
+describe('seniority-levels route error handling (#279)', () => {
+  const DB_DETAIL = 'relation "seniority_levels" violates constraint "seniority_internal_chk"'
+
+  it('GET, POST, and PATCH return generic 500 messages without database details', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    state.getError = new Error(DB_DETAIL)
+    const getRes = await GET(new NextRequest('http://localhost/api/seniority-levels'))
+    const getBody = await getRes.json()
+    expect(getRes.status).toBe(500)
+    expect(getBody).toEqual({ success: false, error: 'Failed to fetch seniority levels' })
+    expect(JSON.stringify(getBody)).not.toContain('seniority_internal_chk')
+
+    state.createError = new Error(DB_DETAIL)
+    const postRes = await send(POST, { name: 'Lead', rank: 3 })
+    const postBody = await postRes.json()
+    expect(postRes.status).toBe(500)
+    expect(postBody).toEqual({ success: false, error: 'Failed to create the level' })
+    expect(JSON.stringify(postBody)).not.toContain('seniority_internal_chk')
+
+    state.updateError = new Error(DB_DETAIL)
+    const patchRes = await send(PATCH, { id: 'l1', name: 'Principal' })
+    const patchBody = await patchRes.json()
+    expect(patchRes.status).toBe(500)
+    expect(patchBody).toEqual({ success: false, error: 'Failed to update the level' })
+    expect(JSON.stringify(patchBody)).not.toContain('seniority_internal_chk')
+
+    errSpy.mockRestore()
+  })
+
+  it('forwards mapped SeniorityLevelError refusals with their status and message', async () => {
+    state.createError = new SeniorityLevelError('A level with that name already exists.', 409)
+    const res = await send(POST, { name: 'Lead', rank: 3 })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({
+      success: false,
+      error: 'A level with that name already exists.',
+    })
   })
 })

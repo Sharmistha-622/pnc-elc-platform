@@ -8,6 +8,8 @@ import type { Department } from './types';
 
 const mockState = vi.hoisted(() => ({
   departments: [] as Omit<Department, 'employee_count'>[],
+  departmentInsertError: null as { code?: string; message?: string } | null,
+  departmentUpdateError: null as { code?: string; message?: string } | null,
   directoryRows: [] as HeadcountEmployee[],
   directoryError: null as { code?: string; message?: string } | null,
   legacyDirectoryRows: [] as HeadcountEmployee[],
@@ -22,6 +24,24 @@ vi.mock('@/lib/supabase/server', () => ({
         return {
           select: () => ({
             order: async () => ({ data: mockState.departments, error: null }),
+          }),
+          insert: () => ({
+            select: () => ({
+              single: async () => ({
+                data: null,
+                error: mockState.departmentInsertError,
+              }),
+            }),
+          }),
+          update: () => ({
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: null,
+                  error: mockState.departmentUpdateError,
+                }),
+              }),
+            }),
           }),
         };
       }
@@ -59,7 +79,8 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }));
 
-const { getDepartments, headRefusal } = await import('./service');
+const { getDepartments, headRefusal, createDepartment, updateDepartment, DepartmentError } =
+  await import('./service');
 
 const baseDept = (
   id: string,
@@ -80,6 +101,8 @@ const baseDept = (
 
 beforeEach(() => {
   mockState.departments = [];
+  mockState.departmentInsertError = null;
+  mockState.departmentUpdateError = null;
   mockState.directoryRows = [];
   mockState.directoryError = null;
   mockState.legacyDirectoryRows = [];
@@ -212,9 +235,76 @@ describe('headRefusal (#275)', () => {
   });
 
   it('throws a safe error without leaking database details on lookup failure', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     mockState.employeeLookupError = { code: '42501', message: 'internal rls detail' };
     await expect(headRefusal(VALID_ID)).rejects.toThrow(
       'The head of department could not be checked.'
     );
+    errSpy.mockRestore();
+  });
+});
+
+describe('department write error mapping (#279)', () => {
+  it('maps 23505 to a user-actionable duplicate name error', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockState.departmentInsertError = {
+      code: '23505',
+      message: 'duplicate key value violates unique constraint "departments_name_key"',
+    };
+
+    await expect(createDepartment({ name: 'Finance' })).rejects.toMatchObject({
+      name: 'DepartmentError',
+      status: 409,
+      message: 'A team called "Finance" already exists.',
+    });
+    errSpy.mockRestore();
+  });
+
+  it('preserves known 23514 trigger refusals and masks raw check constraints', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    mockState.departmentUpdateError = {
+      code: '23514',
+      message: 'A team cannot sit inside one of its own sub-teams.',
+    };
+    await expect(updateDepartment('d1', { parent_id: 'd2' })).rejects.toMatchObject({
+      status: 400,
+      message: 'A team cannot sit inside one of its own sub-teams.',
+    });
+
+    mockState.departmentUpdateError = {
+      code: '23514',
+      message: 'new row for relation "departments" violates check constraint "departments_hidden_chk"',
+    };
+    const caught = await updateDepartment('d1', { name: 'Bad' }).catch((e) => e);
+    expect(caught).toBeInstanceOf(DepartmentError);
+    expect(caught.status).toBe(400);
+    expect(caught.message).toBe('The team details are not valid.');
+    expect(caught.message).not.toContain('departments_hidden_chk');
+    errSpy.mockRestore();
+  });
+
+  it('maps 42501 to a safe permission error and masks unmapped database errors', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    mockState.departmentUpdateError = {
+      code: '42501',
+      message: 'new row violates row-level security policy for table "departments"',
+    };
+    await expect(updateDepartment('d1', { name: 'Ops' })).rejects.toMatchObject({
+      status: 403,
+      message: 'You do not have access to do that.',
+    });
+
+    mockState.departmentInsertError = {
+      code: '22P02',
+      message: 'invalid input syntax for type uuid: "departments_col_internal"',
+    };
+    const caught = await createDepartment({ name: 'Ops' }).catch((e) => e);
+    expect(caught).toBeInstanceOf(DepartmentError);
+    expect(caught.status).toBe(500);
+    expect(caught.message).toBe('The team could not be saved.');
+    expect(caught.message).not.toContain('departments_col_internal');
+    errSpy.mockRestore();
   });
 });

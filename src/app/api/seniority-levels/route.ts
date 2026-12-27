@@ -5,6 +5,7 @@ import {
   createSeniorityLevel,
   getSeniorityLevels,
   pickSeniorityLevelUpdates,
+  SeniorityLevelError,
   updateSeniorityLevel,
 } from '@/lib/seniority-levels/service';
 
@@ -26,17 +27,27 @@ function parseRank(value: unknown): number | null {
   return rank;
 }
 
+function routeFailure(context: string, error: unknown, fallback: string) {
+  if (error instanceof SeniorityLevelError) {
+    return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+  }
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : null;
+  const detail = error instanceof Error ? error.message : null;
+  console.error(`${context} failed`, { code, detail });
+  return NextResponse.json({ success: false, error: fallback }, { status: 500 });
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const includeArchived = searchParams.get('includeArchived') !== 'false';
     const levels = await getSeniorityLevels(includeArchived);
     return NextResponse.json({ success: true, data: levels });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch seniority levels' },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return routeFailure('seniority-levels GET', error, 'Failed to fetch seniority levels');
   }
 }
 
@@ -64,11 +75,8 @@ export async function POST(req: NextRequest) {
       description: typeof body.description === 'string' ? body.description : null,
     });
     return NextResponse.json({ success: true, data: level }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to create the level' },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return routeFailure('seniority-levels POST', error, 'Failed to create the level');
   }
 }
 
@@ -114,10 +122,7 @@ export async function PATCH(req: NextRequest) {
 
     const level = await updateSeniorityLevel(id, updates);
     return NextResponse.json({ success: true, data: level });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update the level' },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return routeFailure('seniority-levels PATCH', error, 'Failed to update the level');
   }
 }

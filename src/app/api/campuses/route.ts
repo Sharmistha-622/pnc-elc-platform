@@ -6,17 +6,24 @@ import {
   updateCampus,
 } from '@/lib/campuses/service';
 
+function routeFailure(context: string, error: unknown, fallback: string) {
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : null;
+  const detail = error instanceof Error ? error.message : null;
+  console.error(`${context} failed`, { code, detail });
+  return NextResponse.json({ success: false, error: fallback }, { status: 500 });
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const includeClosed = searchParams.get('includeClosed') !== 'false';
     const campuses = await getCampuses(includeClosed);
     return NextResponse.json({ success: true, data: campuses });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch campuses' },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return routeFailure('campuses GET', error, 'Failed to fetch campuses');
   }
 }
 
@@ -40,11 +47,8 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ success: true, data: newCampus }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to create campus' },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return routeFailure('campuses POST', error, 'Failed to create campus');
   }
 }
 
@@ -65,10 +69,7 @@ export async function PATCH(req: NextRequest) {
 
     const updated = await updateCampus(id, updates);
     return NextResponse.json({ success: true, data: updated });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update campus' },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return routeFailure('campuses PATCH', error, 'Failed to update campus');
   }
 }
