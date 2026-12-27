@@ -337,8 +337,13 @@ update public.employees set manager_id = null, manager_source = 'explicit'
  where id in ('00000000-0000-0000-0000-00000000ea02', '00000000-0000-0000-0000-00000000ea04',
               '00000000-0000-0000-0000-00000000ea05', '00000000-0000-0000-0000-00000000ea06',
               '00000000-0000-0000-0000-00000000ea07');
--- Counting audit rows is how several rules below detect a double write.
+-- Counting audit rows is how several rules below detect a double write. The
+-- log is append-only (202611071040_retention.sql): a delete is refused, for a
+-- superuser too, unless the retention purge's own setting is on. It is turned
+-- off again at once so the rest of the probe runs under the normal rule.
+set local dpdp.retention_purge = 'on';
 delete from public.employee_audit_log where action = 'employee.manager_set_by_department_head';
+set local dpdp.retention_purge = 'off';
 
 -- A person's reporting line, as one readable string.
 create function pg_temp.line(p_employee_id uuid) returns text
