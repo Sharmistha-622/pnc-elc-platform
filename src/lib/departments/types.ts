@@ -13,7 +13,8 @@ export interface Department {
   head_of_department_name?: string | null;
   description?: string | null;
   is_archived: boolean;
-  employee_count?: number;
+  /** Active employees in this department and its sub-teams, computed server-side. */
+  employee_count: number;
   created_at: string;
   updated_at: string;
 }

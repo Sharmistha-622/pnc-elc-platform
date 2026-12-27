@@ -64,15 +64,19 @@ import {
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { toast } from 'sonner';
 import { Department } from '@/lib/departments/types';
+import { totalDepartmentHeadcount } from '@/lib/departments/headcount';
 import { MAX_TEAM_DEPTH, teamSelectOptions, type TeamRecord } from '@/lib/org/teamTree';
 import { NO_TEAM_VALUE, TeamTreeSelect } from '@/components/shared/team-tree-select';
+import { EmployeePicker, type PickableEmployee } from '@/components/shared/employee-picker';
 
 interface DepartmentsClientProps {
-  /** `teamStructure`: may nest one team inside another. Drawing only — every write is checked again on the server. */
+  /** `teamStructure`: may nest one team inside another and assign HODs. Drawing only — every write is checked again on the server. */
   canEditTeamStructure: boolean;
+  /** Active staff eligible to be selected as Head of Department. */
+  employees: PickableEmployee[];
 }
 
-export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientProps) {
+export function DepartmentsClient({ canEditTeamStructure, employees }: DepartmentsClientProps) {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -90,9 +94,9 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
   // Form states
   const [newDeptName, setNewDeptName] = useState('');
   const [newDeptDesc, setNewDeptDesc] = useState('');
-  const [newDeptHodName, setNewDeptHodName] = useState('');
+  const [newDeptHodId, setNewDeptHodId] = useState<string | null>(null);
 
-  const [hodInput, setHodInput] = useState('');
+  const [selectedHodId, setSelectedHodId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   /** Teams the viewer has folded shut. Ids, so a reload keeps the shape. */
@@ -224,13 +228,17 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
   const totalCount = departments.length;
   const activeCount = departments.filter((d) => !d.is_archived).length;
   const archivedCount = departments.filter((d) => d.is_archived).length;
-  const totalHeadcount = departments.reduce((acc, d) => acc + (d.employee_count || 0), 0);
+  const totalHeadcount = useMemo(() => totalDepartmentHeadcount(departments), [departments]);
+  const employeeNameById = useMemo(
+    () => new Map(employees.map((e) => [e.id, e.name])),
+    [employees]
+  );
 
   /** Opens the create dialog with the parent pre-chosen, from a row's + button. */
   const openAddUnder = (parent: Department) => {
     setNewDeptName('');
     setNewDeptDesc('');
-    setNewDeptHodName('');
+    setNewDeptHodId(null);
     setNewDeptParentId(parent.id);
     setIsAddOpen(true);
   };
@@ -239,7 +247,7 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
   const openAddTopLevel = () => {
     setNewDeptName('');
     setNewDeptDesc('');
-    setNewDeptHodName('');
+    setNewDeptHodId(null);
     setNewDeptParentId(NO_TEAM_VALUE);
     setIsAddOpen(true);
   };
@@ -259,9 +267,11 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
         body: JSON.stringify({
           name: newDeptName.trim(),
           description: newDeptDesc.trim() || undefined,
-          head_of_department_name: newDeptHodName.trim() || undefined,
-          // Only sent when a parent was chosen. `parent_id` is `teamStructure`,
-          // so the server refuses it from any other role even if it arrives.
+          // Only sent when a person or parent was chosen. Both fields are
+          // `teamStructure`, so the server refuses them from any other role.
+          ...(canEditTeamStructure && newDeptHodId
+            ? { head_of_department_id: newDeptHodId }
+            : {}),
           ...(canEditTeamStructure && newDeptParentId !== NO_TEAM_VALUE
             ? { parent_id: newDeptParentId }
             : {}),
@@ -279,7 +289,7 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
         setIsAddOpen(false);
         setNewDeptName('');
         setNewDeptDesc('');
-        setNewDeptHodName('');
+        setNewDeptHodId(null);
         setNewDeptParentId(NO_TEAM_VALUE);
         fetchDepartments();
       } else {
@@ -330,7 +340,7 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: selectedDept.id,
-          head_of_department_name: hodInput.trim() || null,
+          head_of_department_id: selectedHodId,
         }),
       });
       const json = await res.json();
@@ -338,7 +348,7 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
         toast.success(`Updated Head of Department for ${selectedDept.name}`);
         setIsEditHodOpen(false);
         setSelectedDept(null);
-        setHodInput('');
+        setSelectedHodId(null);
         fetchDepartments();
       } else {
         toast.error(json.error || 'Failed to update HOD');
@@ -434,18 +444,23 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
                         onChange={(e) => setNewDeptDesc(e.target.value)}
                       />
                     </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="hod" className="text-xs font-semibold">
-                        Head of Department (HOD) <span className="text-muted-foreground font-normal">(Leave empty if unassigned)</span>
-                      </Label>
-                      <Input
-                        id="hod"
-                        placeholder="Unassigned (empty)"
-                        className="rounded-lg text-sm"
-                        value={newDeptHodName}
-                        onChange={(e) => setNewDeptHodName(e.target.value)}
-                      />
-                    </div>
+                    {canEditTeamStructure ? (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="hod" className="text-xs font-semibold">
+                          Head of Department (HOD){' '}
+                          <span className="text-muted-foreground font-normal">
+                            (Optional — pick an active employee)
+                          </span>
+                        </Label>
+                        <EmployeePicker
+                          id="hod"
+                          employees={employees}
+                          value={newDeptHodId}
+                          onValueChange={setNewDeptHodId}
+                          placeholder="Unassigned — search active employees..."
+                        />
+                      </div>
+                    ) : null}
                   </div>
                   <DialogFooter className="gap-2 sm:gap-0">
                     <Button
@@ -678,16 +693,41 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
 
                       {/* Head of Department */}
                       <TableCell className="text-xs">
-                        {dept.head_of_department_name ? (
-                          <div className="flex items-center gap-1.5 text-foreground font-medium">
-                            <UserCheck className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-300" />
-                            <span>{dept.head_of_department_name}</span>
-                          </div>
-                        ) : (
-                          <span className="text-[11px] italic text-muted-foreground px-2 py-0.5 rounded-lg bg-muted/60 border border-dashed border-border inline-block">
-                            Unassigned
-                          </span>
-                        )}
+                        {(() => {
+                          const resolvedName =
+                            (dept.head_of_department_id
+                              ? employeeNameById.get(dept.head_of_department_id)
+                              : null) ?? dept.head_of_department_name;
+                          if (!resolvedName) {
+                            return (
+                              <span className="text-[11px] italic text-muted-foreground px-2 py-0.5 rounded-lg bg-muted/60 border border-dashed border-border inline-block">
+                                Unassigned
+                              </span>
+                            );
+                          }
+                          const isLinked = Boolean(dept.head_of_department_id);
+                          return (
+                            <div className="flex items-center gap-1.5 text-foreground font-medium">
+                              <UserCheck
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  isLinked
+                                    ? 'text-emerald-700 dark:text-emerald-300'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                }`}
+                              />
+                              <span>{resolvedName}</span>
+                              {!isLinked ? (
+                                <Badge
+                                  variant="outline"
+                                  className="rounded-md text-[10px] font-normal text-amber-700 dark:text-amber-400 border-amber-500/30"
+                                  title="Saved as free text before employee linking — use Assign / Edit HOD to link an employee record."
+                                >
+                                  Unlinked
+                                </Badge>
+                              ) : null}
+                            </div>
+                          );
+                        })()}
                       </TableCell>
 
                       {/* Description */}
@@ -698,7 +738,7 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
                       {/* Headcount */}
                       <TableCell className="text-xs text-center font-medium">
                         <Badge variant="outline" className="rounded-lg text-[11px] font-semibold">
-                          {dept.employee_count || 0}
+                          {dept.employee_count}
                         </Badge>
                       </TableCell>
 
@@ -725,18 +765,22 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="rounded-lg text-xs w-48">
                             <DropdownMenuLabel>Actions</DropdownMenuLabel>
-                            <DropdownMenuItem
-                              className="rounded-lg gap-2 cursor-pointer"
-                              onClick={() => {
-                                setSelectedDept(dept);
-                                setHodInput(dept.head_of_department_name || '');
-                                setIsEditHodOpen(true);
-                              }}
-                            >
-                              <UserCheck className="h-4 w-4 text-indigo-700 dark:text-indigo-300" />
-                              Assign / Edit HOD
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
+                            {canEditTeamStructure ? (
+                              <>
+                                <DropdownMenuItem
+                                  className="rounded-lg gap-2 cursor-pointer"
+                                  onClick={() => {
+                                    setSelectedDept(dept);
+                                    setSelectedHodId(dept.head_of_department_id ?? null);
+                                    setIsEditHodOpen(true);
+                                  }}
+                                >
+                                  <UserCheck className="h-4 w-4 text-indigo-700 dark:text-indigo-300" />
+                                  Assign / Edit HOD
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                              </>
+                            ) : null}
                             <DropdownMenuItem
                               className={`rounded-lg gap-2 cursor-pointer ${
                                 dept.is_archived ? 'text-emerald-700' : 'text-amber-700'
@@ -791,20 +835,28 @@ export function DepartmentsClient({ canEditTeamStructure }: DepartmentsClientPro
               </DialogDescription>
             </DialogHeader>
             <div className="py-4 space-y-2">
-              <Label htmlFor="hodName" className="text-xs font-semibold">
-                Head of Department Name
+              <Label htmlFor="hodPicker" className="text-xs font-semibold">
+                Head of Department
               </Label>
-              <Input
-                id="hodName"
-                placeholder="e.g. Sharmistha Mazumdar, Nitin Sudarshan..."
-                className="rounded-lg text-sm"
-                value={hodInput}
-                onChange={(e) => setHodInput(e.target.value)}
-                autoFocus
+              <EmployeePicker
+                id="hodPicker"
+                employees={employees}
+                value={selectedHodId}
+                onValueChange={setSelectedHodId}
+                placeholder="Search active employees by name or email..."
               />
-              <p className="text-[11px] text-muted-foreground">
-                Leave blank to keep this department unassigned.
-              </p>
+              {selectedDept &&
+              !selectedDept.head_of_department_id &&
+              selectedDept.head_of_department_name ? (
+                <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                  Currently stored as unlinked text (&ldquo;{selectedDept.head_of_department_name}
+                  &rdquo;). Pick an active employee above to link, or save empty to clear.
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  Clear the selection and save to leave this department unassigned.
+                </p>
+              )}
             </div>
             <DialogFooter className="gap-2 sm:gap-0">
               <Button

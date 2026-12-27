@@ -2,7 +2,15 @@
 // route handlers, where the browser client has no session and was querying
 // as the anonymous role — which the database no longer serves.
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { isUuid } from '@/lib/offboarding/records';
+import {
+  attachDepartmentHeadcounts,
+  totalDepartmentHeadcount,
+  type HeadcountEmployee,
+} from './headcount';
 import { Department, CreateDepartmentInput, UpdateDepartmentInput } from './types';
+
+export { attachDepartmentHeadcounts, totalDepartmentHeadcount, type HeadcountEmployee };
 
 // Default initial state matching the requested 10 NavGurukul departments
 export const DEFAULT_DEPARTMENTS: Department[] = [
@@ -121,16 +129,60 @@ export const DEFAULT_DEPARTMENTS: Department[] = [
 // In-memory runtime cache
 let memoryDepartments: Department[] = [...DEFAULT_DEPARTMENTS];
 
+// Postgres "undefined column" / "undefined table" and PostgREST schema-cache equivalents.
+const MISSING_COLUMN_CODES = new Set(['42703', 'PGRST204']);
+const MISSING_RELATION_CODES = new Set(['42P01', 'PGRST205']);
+
+async function fetchActiveDirectoryStaff(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>
+): Promise<HeadcountEmployee[]> {
+  const primary = await supabase
+    .from('directory')
+    .select('department_id, team, status')
+    .eq('status', 'active');
+  if (!primary.error) return (primary.data ?? []) as HeadcountEmployee[];
+
+  if (MISSING_COLUMN_CODES.has(primary.error.code ?? '')) {
+    const legacy = await supabase
+      .from('directory')
+      .select('team, status')
+      .eq('status', 'active');
+    if (!legacy.error) return (legacy.data ?? []) as HeadcountEmployee[];
+  }
+
+  if (MISSING_RELATION_CODES.has(primary.error.code ?? '')) {
+    const empPrimary = await supabase
+      .from('employees')
+      .select('department_id, team, status')
+      .eq('status', 'active');
+    if (!empPrimary.error) return (empPrimary.data ?? []) as HeadcountEmployee[];
+    if (MISSING_COLUMN_CODES.has(empPrimary.error.code ?? '')) {
+      const empLegacy = await supabase
+        .from('employees')
+        .select('team, status')
+        .eq('status', 'active');
+      if (!empLegacy.error) return (empLegacy.data ?? []) as HeadcountEmployee[];
+    }
+  }
+
+  console.error('department headcount lookup failed', { code: primary.error.code ?? null });
+  return [];
+}
+
 export async function getDepartments(includeArchived: boolean = true): Promise<Department[]> {
   try {
     const supabase = await createServerSupabaseClient();
-    let query = supabase.from('departments').select('*').order('name');
-    if (!includeArchived) {
-      query = query.eq('is_archived', false);
-    }
-    const { data, error } = await query;
-    if (!error && data && data.length > 0) {
-      return data as Department[];
+    const [deptResult, staff] = await Promise.all([
+      supabase.from('departments').select('*').order('name'),
+      fetchActiveDirectoryStaff(supabase),
+    ]);
+
+    if (!deptResult.error && deptResult.data && deptResult.data.length > 0) {
+      const withCounts = attachDepartmentHeadcounts(
+        deptResult.data as Omit<Department, 'employee_count'>[],
+        staff
+      );
+      return includeArchived ? withCounts : withCounts.filter((d) => !d.is_archived);
     }
   } catch (err) {
     // Supabase unavailable, use in-memory store
@@ -187,8 +239,12 @@ export async function createDepartment(input: CreateDepartmentInput): Promise<De
     throw new Error(writeRefusal(error ?? {}, input.name.trim()));
   }
 
-  memoryDepartments = [data as Department, ...memoryDepartments];
-  return data as Department;
+  const created: Department = {
+    ...(data as Omit<Department, 'employee_count'>),
+    employee_count: 0,
+  };
+  memoryDepartments = [created, ...memoryDepartments];
+  return created;
 }
 
 /** Fields a caller may change. Anything else in a request body is dropped. */
@@ -196,16 +252,16 @@ const UPDATABLE_FIELDS = [
   'name',
   'parent_id',
   'head_of_department_id',
-  'head_of_department_name',
   'description',
   'is_archived',
 ] as const;
 
 /**
- * Keeps only the fields of `UpdateDepartmentInput` that are present, so a
- * request body cannot carry an extra column through to the table. `parent_id`
- * is listed here, but who may send it is decided before this is called
- * (`teamStructure` in the route handler).
+ * Keeps only the listed fields that are present, so a request body cannot
+ * carry an extra column through to the table. `parent_id` and
+ * `head_of_department_id` are listed, but the route handler decides who may
+ * send them (`teamStructure`). `head_of_department_name` is not listed: the
+ * handler derives it from the employee the id names.
  */
 export function pickDepartmentUpdates(body: Record<string, unknown>): UpdateDepartmentInput {
   const updates: Record<string, unknown> = {};
@@ -213,6 +269,34 @@ export function pickDepartmentUpdates(body: Record<string, unknown>): UpdateDepa
     if (Object.prototype.hasOwnProperty.call(body, field)) updates[field] = body[field];
   }
   return updates as UpdateDepartmentInput;
+}
+
+/**
+ * The active employee a proposed head id names, or why it cannot be used.
+ * Reads as the caller, so RLS applies; call it only after
+ * `guard('teamStructure')`, whose roles can read every employee.
+ *
+ * @throws when the employee list cannot be read, with no database detail.
+ */
+export async function headRefusal(
+  headId: unknown
+): Promise<{ error: string } | { employee: { id: string; name: string } }> {
+  if (!isUuid(headId)) return { error: 'That head of department is not valid.' };
+
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await supabase
+    .from('employees')
+    .select('id, name')
+    .eq('id', headId)
+    .eq('status', 'active')
+    .maybeSingle();
+
+  if (error) {
+    console.error('department head lookup failed', { code: error.code ?? null });
+    throw new Error('The head of department could not be checked.');
+  }
+  if (!data) return { error: 'The head of department must be an active employee.' };
+  return { employee: data as { id: string; name: string } };
 }
 
 export async function updateDepartment(
@@ -232,8 +316,13 @@ export async function updateDepartment(
     throw new Error(writeRefusal(error ?? {}, typeof updates.name === 'string' ? updates.name : undefined));
   }
 
-  memoryDepartments = memoryDepartments.map((d) => (d.id === id ? (data as Department) : d));
-  return data as Department;
+  const existing = memoryDepartments.find((d) => d.id === id);
+  const updated: Department = {
+    ...(data as Omit<Department, 'employee_count'>),
+    employee_count: existing?.employee_count ?? 0,
+  };
+  memoryDepartments = memoryDepartments.map((d) => (d.id === id ? updated : d));
+  return updated;
 }
 
 export async function toggleArchiveDepartment(id: string, is_archived: boolean): Promise<Department | null> {
