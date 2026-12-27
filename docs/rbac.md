@@ -144,15 +144,16 @@ designation, team, seniority level, work email and photo.
 |---|---|---|
 | `myTeam` | every staff role | **My Team** (`/my-team`): the viewer and everyone below them in the reporting line, at any depth, read from `public.directory`, which carries a work email for every row a staff session reads (21 Dec 2026). Photos are matched by email, so they now appear for an indirect report too |
 | `orgChart` | Super Admin, PnC Admin | **Org Chart** (`/org-chart`): everyone active in the organisation, read from `employees`, which RLS already opens to both roles in full |
-| `teamStructure` | Super Admin, PnC Admin | Changing the shape of the organisation: creating a sub-team from a team header on the Org Chart, and moving a person into a team (`employees.department_id`) from **Users & Roles**. No route of its own — `POST`/`PATCH /api/departments` and `updateUserAllocations` check it, and the trigger `departments_parent_roles` repeats it in the database for `departments.parent_id` |
+| `teamStructure` | Super Admin, PnC Admin | Changing the shape of the organisation: creating a sub-team from a team header on the Org Chart, moving a person into a team (`employees.department_id`) from **Users & Roles**, and assigning or previewing a department's Head of Department (`departments.head_of_department_id`, `GET /api/departments/hod-preview`). `POST`/`PATCH /api/departments`, `GET /api/departments/hod-preview`, and `updateUserAllocations` check it, and the triggers `departments_parent_roles` and `departments_head_roles` repeat it in the database for `departments.parent_id` and `departments.head_of_department_id` |
 
 Everyone else sees both charts read-only. `teamStructure` is deliberately
 narrower than `masterData`, which also admits Platform Admin: a department's
 name, description and archived flag are a lookup list the platform team
-maintains, while which team sits inside which, and who belongs to it, is the
-people side of the house. The database holds the same line, so a Platform
-Admin cannot reach past the route and nest teams through PostgREST with the
-anon key (#220).
+maintains, while which team sits inside which, who heads it, and who belongs to
+it is the people side of the house (assigning a head also updates reporting
+lines, which govern confirmation, appraisal and peer feedback access). The
+database holds the same line, so a Platform Admin cannot reach past the route
+and nest teams or assign a head through PostgREST with the anon key (#220).
 
 ## Seniority levels
 

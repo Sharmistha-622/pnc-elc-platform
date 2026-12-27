@@ -148,8 +148,13 @@ A hub with three groups.
 
 The lookup lists that drop-downs across the platform use:
 
-- **Departments**: add (name, description, head of department), assign or
-  change the HOD, archive or restore.
+- **Departments**: add (name, description), archive or restore. **Super Admin
+  and PnC Admin** may also nest sub-teams and assign or change the Head of
+  Department (HOD) by picking an active employee. A department's head becomes
+  the default manager for people in that department (and any headless sub-team
+  under it), while anyone with a manager set directly keeps their own manager.
+  Before saving an HOD change, the dialog previews exactly whose reporting line
+  will move and who keeps their current manager.
 - **Locations**: add (name, type *Campus / Bootcamp / Day Center*, status,
   address), change type, close or reopen.
 - **Employment Types**: add, archive or restore.
