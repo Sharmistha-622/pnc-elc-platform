@@ -1,5 +1,25 @@
 [
   {
+    "version": "2.32.00",
+    "date": "2026-12-27",
+    "title": "HOD employee picker, real headcounts, and HOD validation",
+    "type": "minor",
+    "changes": [
+      {
+        "category": "Features",
+        "description": "Departments now uses a searchable active-employee picker to assign or edit the Head of Department instead of free text."
+      },
+      {
+        "category": "Fixes",
+        "description": "Department rows and the Estimated Headcount summary tile now show real active-employee counts (rolling sub-teams up without double-counting) instead of 0."
+      },
+      {
+        "category": "Security",
+        "description": "`/api/departments` now validates `head_of_department_id` against active employees, gates HOD assignment to `teamStructure` roles (Super Admin and PnC Admin), and derives `head_of_department_name` server-side."
+      }
+    ]
+  },
+  {
     "version": "2.31.00",
     "date": "2026-12-26",
     "title": "Team descriptions and employment type in the connector, and the team tree on Departments",
