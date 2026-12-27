@@ -21,6 +21,7 @@ export interface TeamRecord {
   id: string
   name: string
   parentId: string | null
+  headEmployeeId?: string | null
 }
 
 /** A person on the chart. Only general data: never salary, IDs or feedback. */
@@ -42,6 +43,7 @@ export interface TeamNode {
   id: string
   name: string
   parentId: string | null
+  headEmployeeId: string | null
   /** 1 for a top-level team. */
   depth: number
   /** Palette slot, from the top-level team this one sits under. */
@@ -153,7 +155,17 @@ export const buildTeamTree = (
     const headcount = members.length + children.reduce((sum, c) => sum + c.headcount, 0)
     if (headcount === 0 && !options.includeEmpty) return null
     const parentId = roots.has(team.id) ? null : team.parentId
-    return { id: team.id, name: team.name, parentId, depth, hueIndex: 0, members, children, headcount }
+    return {
+      id: team.id,
+      name: team.name,
+      parentId,
+      headEmployeeId: team.headEmployeeId ?? null,
+      depth,
+      hueIndex: 0,
+      members,
+      children,
+      headcount,
+    }
   }
 
   const withHue = (node: TeamNode, hueIndex: number): TeamNode => ({

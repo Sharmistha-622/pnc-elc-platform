@@ -13,7 +13,7 @@ const TEAM_TREE_PERSON = ['department_id', 'designation']
 const schema = (isMigrated: boolean): Record<string, Set<string>> => ({
   directory: new Set([...PERSON, ...(isMigrated ? TEAM_TREE_PERSON : [])]),
   employees: new Set([...PERSON, ...(isMigrated ? TEAM_TREE_PERSON : [])]),
-  departments: new Set(['id', 'name', ...(isMigrated ? ['parent_id'] : [])]),
+  departments: new Set(['id', 'name', 'head_of_department_id', ...(isMigrated ? ['parent_id'] : [])]),
   employee_types: new Set(['id', 'name']),
   general_settings: new Set(['key', 'value']),
 })
@@ -30,9 +30,9 @@ const DATA: Record<string, Row[]> = {
   directory: PEOPLE,
   employees: PEOPLE,
   departments: [
-    { id: 'ceo', name: 'CEO Office', parent_id: null },
-    { id: 'platform', name: 'Platform Dev', parent_id: 'ceo' },
-    { id: 'pnc', name: 'PnC', parent_id: null },
+    { id: 'ceo', name: 'CEO Office', parent_id: null, head_of_department_id: null },
+    { id: 'platform', name: 'Platform Dev', parent_id: 'ceo', head_of_department_id: 'a' },
+    { id: 'pnc', name: 'PnC', parent_id: null, head_of_department_id: 'x' },
   ],
   employee_types: [
     { id: 'fte', name: 'Full-Time Employee (FTE)' },
@@ -169,5 +169,26 @@ describe('getOrgChart', () => {
     vi.mocked(guard).mockResolvedValueOnce({ ok: false, error: 'Forbidden' })
     const result = await getOrgChart('employees')
     expect(result).toEqual({ ok: false, error: 'Forbidden' })
+  })
+
+  it('marks the head of each team', async () => {
+    const result = await getOrgChart()
+    if (!result.ok) throw new Error(result.error)
+    const platform = flattenTeams(result.chart.tree.teams).find((t) => t.id === 'platform')
+    expect(platform?.headEmployeeId).toBe('a')
+  })
+
+  it('leaves headEmployeeId null for a team with no head', async () => {
+    const result = await getOrgChart()
+    if (!result.ok) throw new Error(result.error)
+    const ceo = flattenTeams(result.chart.tree.teams).find((t) => t.id === 'ceo')
+    expect(ceo?.headEmployeeId).toBeNull()
+  })
+
+  it('does not mark a head who is not in the active set', async () => {
+    const result = await getOrgChart()
+    if (!result.ok) throw new Error(result.error)
+    const pnc = flattenTeams(result.chart.tree.teams).find((t) => t.id === 'pnc')
+    expect(pnc?.headEmployeeId).toBeNull()
   })
 })

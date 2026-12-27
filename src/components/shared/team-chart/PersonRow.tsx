@@ -4,10 +4,12 @@ import Link from 'next/link'
 import { Mail, UserRound } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { useHoverCardKeyboard } from '@/hooks/useHoverCardKeyboard'
 import type { TeamHue } from '@/lib/org/teamPalette'
 import type { TeamPerson } from '@/lib/org/teamTree'
+import { tone } from '@/lib/ui/tone'
 import { cn } from '@/lib/utils'
 
 import { PersonAvatar } from './PersonAvatar'
@@ -17,6 +19,7 @@ interface PersonRowProps {
   person: TeamPerson
   teamName: string
   hue: TeamHue
+  isHead?: boolean
 }
 
 const ROW =
@@ -29,7 +32,7 @@ const ROW =
  * shows a card with Email and Profile; Slack is left out until Slack member
  * IDs are stored.
  */
-export const PersonRow = ({ person, teamName, hue }: PersonRowProps) => {
+export const PersonRow = ({ person, teamName, hue, isHead = false }: PersonRowProps) => {
   const { canOpenProfiles, matchedPeople, activeMatch } = useTeamChart()
   const itemId = chartItemId('person', person.id)
   const isMatch = matchedPeople.has(person.id)
@@ -46,9 +49,19 @@ export const PersonRow = ({ person, teamName, hue }: PersonRowProps) => {
   const body = (
     <>
       <PersonAvatar name={person.name} avatarUrl={person.avatarUrl} toneClassName={hue.avatar} />
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate text-sm font-semibold text-foreground" title={person.name}>
-          {person.name}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-sm font-semibold text-foreground" title={person.name}>
+            {person.name}
+          </span>
+          {isHead ? (
+            <Badge
+              variant="outline"
+              className={cn('shrink-0 rounded-md px-1.5 py-0 text-[10px] font-semibold', tone('accent', 'soft'))}
+            >
+              Head
+            </Badge>
+          ) : null}
         </span>
         <span className="truncate text-sm text-slate-600 dark:text-slate-400" title={person.subtitle}>
           {person.subtitle}

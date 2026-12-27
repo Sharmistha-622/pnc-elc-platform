@@ -50,7 +50,7 @@ export const TeamAccordionItem = ({ team }: { team: TeamNode }) => {
             <ul className="flex flex-col gap-2 px-2 pb-2" aria-label={`${team.name}: people and sub-teams`}>
               {team.members.map((person) => (
                 <li key={person.id}>
-                  <PersonRow person={person} teamName={team.name} hue={hue} />
+                  <PersonRow person={person} teamName={team.name} hue={hue} isHead={team.headEmployeeId === person.id} />
                 </li>
               ))}
               {team.children.map((child) => (

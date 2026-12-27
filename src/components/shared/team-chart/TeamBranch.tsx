@@ -78,7 +78,7 @@ export const TeamBranch = ({ team }: { team: TeamNode }) => {
             <ul className={cn('mt-3 flex flex-col gap-2', isParent && 'mx-auto w-72')} aria-label={`People in ${team.name}`}>
               {team.members.map((person) => (
                 <li key={person.id}>
-                  <PersonRow person={person} teamName={team.name} hue={hue} />
+                  <PersonRow person={person} teamName={team.name} hue={hue} isHead={team.headEmployeeId === person.id} />
                 </li>
               ))}
             </ul>
