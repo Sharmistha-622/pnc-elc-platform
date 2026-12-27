@@ -42,8 +42,9 @@ vi.mock('@/lib/supabase/server', () => ({
       let rows: Row[] = state[table]
       const query = {
         select: () => query,
+        // Postgres matches a uuid in either case and returns it lower-case.
         eq: (column: string, value: string) => {
-          rows = rows.filter((row) => row[column] === value)
+          rows = rows.filter((row) => row[column]?.toLowerCase() === value.toLowerCase())
           return query
         },
         maybeSingle: async () =>
@@ -136,6 +137,17 @@ describe('GET /api/departments/hod-preview', () => {
     const { data } = await (await preview({ departmentId: DEPT, headId: HEAD })).json()
     expect(data.moving).toEqual([{ id: 'e4', name: 'Meera Iyer' }])
     expect(data.keeping).toEqual([])
+  })
+
+  it('reads an upper-case head id as the same person the save would', async () => {
+    const head = 'abcdefab-cdef-4abc-8def-abcdefabcdef'
+    state.employees = [{ id: head, name: 'Asha Kumar', status: 'active', manager_id: BOSS }]
+    state.claim = [member('e1', 'Dev Mehta', null, head), member('e4', 'Meera Iyer', null, BOSS)]
+    const { data } = await (await preview({ departmentId: DEPT, headId: head.toUpperCase() })).json()
+    expect(data.moving).toEqual([{ id: 'e4', name: 'Meera Iyer' }])
+    expect(state.calls).toEqual([
+      { fn: 'hod_claim_set', args: { p_department_id: DEPT, p_new_head: head } },
+    ])
   })
 
   it('returns empty lists for a department with nobody in it', async () => {

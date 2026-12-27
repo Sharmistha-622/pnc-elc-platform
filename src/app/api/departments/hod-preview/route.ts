@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const departmentId = searchParams.get('departmentId');
-    const headId = searchParams.get('headId');
+    let headId = searchParams.get('headId');
 
     if (!isUuid(departmentId)) {
       return NextResponse.json({ success: false, error: 'That department is not valid.' }, { status: 400 });
@@ -72,6 +72,9 @@ export async function GET(req: NextRequest) {
       if ('error' in head) {
         return NextResponse.json({ success: false, error: head.error }, { status: 400 });
       }
+      // The stored spelling: the query takes either case, but the ids it is
+      // compared with below come back lower-case.
+      headId = head.employee.id;
     }
 
     const supabase = await createServerSupabaseClient();
