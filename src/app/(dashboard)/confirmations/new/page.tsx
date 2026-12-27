@@ -28,7 +28,7 @@ export default async function NewConfirmationPage() {
   // Fetch active employees awaiting probation confirmation (confirmation_date IS NULL)
   let query = supabase
     .from('employees')
-    .select('id, name, email, employee_type, joining_date, conversion_date, confirmation_date, manager_id, team, employee_types(code, name), teams(name)')
+    .select('id, name, email, employee_type, joining_date, conversion_date, confirmation_date, manager_id, team, department_id, employee_types(code, name), teams(name)')
     .eq('status', 'active')
     .is('confirmation_date', null)
     .order('name', { ascending: true })
@@ -56,6 +56,24 @@ export default async function NewConfirmationPage() {
     ...(activeReviewCycles || []).map((c) => c.employee_id),
   ])
 
+  // Active colleagues for peer suggestions, from the directory: names, team
+  // and type, not their records. A picked colleague's email is looked up by
+  // the server when they are nominated (nominatePeers).
+  const { data: allActiveRows } = await supabase
+    .from('directory')
+    .select('id, name, team, department_id, employee_type_id')
+    .eq('status', 'active')
+    .order('name', { ascending: true })
+  const [{ data: departmentRows }, { data: typeRows }, reviewSettings, peerSettings] = await Promise.all([
+    supabase.from('departments').select('id, name').eq('is_archived', false),
+    supabase.from('employee_types').select('id, name'),
+    loadSettings(supabase),
+    getPeerFeedbackSettings(),
+  ])
+  const guidelines = resolveConfirmationGuidelines({ reviewSettings, peerSettings })
+  const departmentName = new Map(((departmentRows ?? []) as { id: string; name: string }[]).map((d) => [d.id, d.name]))
+  const typeName = new Map(((typeRows ?? []) as { id: string; name: string }[]).map((t) => [t.id, t.name]))
+
   const eligibleEmployees = (rows || [])
     .filter((r: any) => !inFlightIds.has(r.id))
     .map((r: any) => ({
@@ -64,35 +82,22 @@ export default async function NewConfirmationPage() {
       email: r.email || null,
       employeeType: r.employee_types?.name || r.employee_type || 'Full-Time Employee (FTE)',
       employeeTypeCode: (r.employee_types?.code || r.employee_type || 'fte').toLowerCase(),
-      team: departmentOf(r),
+      team: departmentOf({
+        team: (r.department_id ? departmentName.get(r.department_id) : null) ?? r.team,
+        teams: r.teams,
+      }),
       joiningDate: r.joining_date || null,
       conversionDate: r.conversion_date || null,
     }))
-
-  // Active colleagues for peer suggestions, from the directory: names, team
-  // and type, not their records. A picked colleague's email is looked up by
-  // the server when they are nominated (nominatePeers).
-  const { data: allActiveRows } = await supabase
-    .from('directory')
-    .select('id, name, team, team_id, employee_type_id')
-    .eq('status', 'active')
-    .order('name', { ascending: true })
-  const [{ data: teamRows }, { data: typeRows }, reviewSettings, peerSettings] = await Promise.all([
-    supabase.from('teams').select('id, name'),
-    supabase.from('employee_types').select('id, name'),
-    loadSettings(supabase),
-    getPeerFeedbackSettings(),
-  ])
-  const guidelines = resolveConfirmationGuidelines({ reviewSettings, peerSettings })
-  const teamName = new Map(((teamRows ?? []) as { id: string; name: string }[]).map((t) => [t.id, t.name]))
-  const typeName = new Map(((typeRows ?? []) as { id: string; name: string }[]).map((t) => [t.id, t.name]))
 
   const directoryEmployees = (allActiveRows || []).map((r: any) => ({
     id: r.id,
     name: r.name,
     email: null,
     employeeType: (r.employee_type_id && typeName.get(r.employee_type_id)) || 'Employee',
-    team: departmentOf({ team: r.team, teams: r.team_id ? { name: teamName.get(r.team_id) ?? null } : null } as Parameters<typeof departmentOf>[0]),
+    team: departmentOf({
+      team: (r.department_id ? departmentName.get(r.department_id) : null) ?? r.team,
+    }),
   }))
 
   return (
