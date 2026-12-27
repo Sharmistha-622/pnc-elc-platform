@@ -358,6 +358,11 @@ export async function updateUserAllocations(input: UpdateAllocationsInput) {
     return { success: true, message: 'No allocation changes detected' }
   }
 
+  // The department is written only by someone who moved it, or who may move
+  // it: a role change alone leaves it as it is. The account’s copy of the team
+  // is not the record of it, and may be older than the employee record.
+  const writesDepartment = teamChanged || canSetDepartment(caller.originalRole)
+
   // One id for this save, written into both audit records below so the
   // history shows the save once (see mergeUserAuditHistory).
   const allocationId = randomUUID()
@@ -374,7 +379,10 @@ export async function updateUserAllocations(input: UpdateAllocationsInput) {
           role: newRole,
           ...(roleChanged ? CLEARED_PRE_EXIT_MARKERS : {}),
         },
-        user_metadata: { ...authUserRecord.user_metadata, team: normalizedNewTeam },
+        user_metadata: {
+          ...authUserRecord.user_metadata,
+          ...(writesDepartment ? { team: normalizedNewTeam } : {}),
+        },
       })
     } catch (err) {
       console.warn('Supabase Auth user update non-fatal error:', err)
@@ -384,14 +392,17 @@ export async function updateUserAllocations(input: UpdateAllocationsInput) {
   // 2. Update employee record in public.employees (if present), with the
   //    service-role client already in hand. The `manageUsers` guard and
   //    `canGrantRole` above decide who gets this far.
-  const synced = await syncEmployeeDepartment(admin, {
-    email: cleanTargetEmail,
-    employeeId: targetUserId,
-    department: normalizedNewTeam,
-    departmentId: movedDepartmentId,
-    fields: personFields,
-  })
-  const employeeSyncFailed = !synced.ok
+  let employeeSyncFailed = false
+  if (writesDepartment || personDiffs.length > 0) {
+    const synced = await syncEmployeeDepartment(admin, {
+      email: cleanTargetEmail,
+      employeeId: targetUserId,
+      department: writesDepartment ? normalizedNewTeam : undefined,
+      departmentId: movedDepartmentId,
+      fields: personFields,
+    })
+    employeeSyncFailed = !synced.ok
+  }
 
   // 3. Write Audit Log to public.audit_log
   try {

@@ -45,7 +45,8 @@ export async function syncEmployeeDepartment(
   target: {
     email: string
     employeeId?: string | null
-    department: string | null
+    /** Omit to leave the person in the department they are in. */
+    department?: string | null
     departmentId?: string | null
     /**
      * Anything else to set on the same record in the same write: the
@@ -72,8 +73,7 @@ export async function syncEmployeeDepartment(
     const { error } = await admin
       .from('employees')
       .update({
-        team: department,
-        team_id: teamId,
+        ...(target.department === undefined ? {} : { team: department, team_id: teamId }),
         ...(target.departmentId === undefined ? {} : { department_id: target.departmentId }),
         ...(target.fields ?? {}),
         updated_at: new Date().toISOString(),

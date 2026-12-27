@@ -86,9 +86,9 @@ export function EditUserDialog({
   const maySetDepartment = breakGlass || canSetDepartment(callerRole);
   // Super Admin and PnC Admin move people between teams, sub-teams included,
   // and so get the tree picker that sets `employees.department_id`. Everyone
-  // else who may set a department (Platform Admin, and a break-glass account)
-  // keeps the flat list of top-level names they have always had: nesting the
-  // organisation is not theirs to change. The server decides either way.
+  // else who may set a department (a break-glass account) gets a flat list of
+  // names: nesting the organisation is not theirs to change. Anyone who may
+  // not set one is shown no field. The server decides either way.
   const mayPickSubTeam = Boolean(callerRole && FEATURE_ACCESS.teamStructure.includes(callerRole));
   // The job title and the seniority level. Super Admin and PnC Admin, the
   // same two roles the database lets write `seniority_levels`. Nobody else
@@ -273,7 +273,9 @@ export function EditUserDialog({
               Edit User & Allocations
             </DialogTitle>
             <DialogDescription className="text-muted-foreground text-xs">
-              Safely manage system role and functional department allocation with full audit logging.
+              {maySetDepartment
+                ? "Safely manage system role and functional department allocation with full audit logging."
+                : "Safely manage the system role with full audit logging."}
             </DialogDescription>
           </DialogHeader>
 
@@ -353,51 +355,52 @@ export function EditUserDialog({
             </div>
 
             {/* Team / Department Selection */}
-            <div className="space-y-1">
-              <Label
-                htmlFor="user-edit-team"
-                className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
-              >
-                <Users className="h-3 w-3 text-muted-foreground" />
-                Team / Department
-              </Label>
-              {mayPickSubTeam ? (
-                <TeamTreeSelect
-                  id="user-edit-team"
-                  departments={treeDepartments}
-                  value={selectedDepartmentId}
-                  onValueChange={(value) =>
-                    setTeam(value === NO_TEAM_VALUE ? "None" : treeDepartments.find((d) => d.id === value)?.name ?? "None")
-                  }
-                  disabled={isSubmitting || !maySetDepartment}
-                  className="h-8 rounded-lg text-xs"
-                />
-              ) : (
-                <Select
-                  value={team}
-                  onValueChange={(val: string) => setTeam(val)}
-                  // Fin Admin sets roles only; the server refuses a move anyway.
-                  disabled={isSubmitting || !maySetDepartment}
+            {maySetDepartment && (
+              <div className="space-y-1">
+                <Label
+                  htmlFor="user-edit-team"
+                  className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
                 >
-                  <SelectTrigger
+                  <Users className="h-3 w-3 text-muted-foreground" />
+                  Team / Department
+                </Label>
+                {mayPickSubTeam ? (
+                  <TeamTreeSelect
                     id="user-edit-team"
-                    className="w-full h-8 rounded-lg text-xs"
+                    departments={treeDepartments}
+                    value={selectedDepartmentId}
+                    onValueChange={(value) =>
+                      setTeam(value === NO_TEAM_VALUE ? "None" : treeDepartments.find((d) => d.id === value)?.name ?? "None")
+                    }
+                    disabled={isSubmitting}
+                    className="h-8 rounded-lg text-xs"
+                  />
+                ) : (
+                  <Select
+                    value={team}
+                    onValueChange={(val: string) => setTeam(val)}
+                    disabled={isSubmitting}
                   >
-                    <SelectValue placeholder="Select department" />
-                  </SelectTrigger>
-                  <SelectContent className="rounded-lg">
-                    <SelectItem value="None" className="rounded-lg text-xs">
-                      None (Unassigned)
-                    </SelectItem>
-                    {selectableTeams.map((t) => (
-                      <SelectItem key={t} value={t} className="rounded-lg text-xs">
-                        {t}
+                    <SelectTrigger
+                      id="user-edit-team"
+                      className="w-full h-8 rounded-lg text-xs"
+                    >
+                      <SelectValue placeholder="Select department" />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-lg">
+                      <SelectItem value="None" className="rounded-lg text-xs">
+                        None (Unassigned)
                       </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
+                      {selectableTeams.map((t) => (
+                        <SelectItem key={t} value={t} className="rounded-lg text-xs">
+                          {t}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+            )}
 
             {/* Designation and seniority level. P&C's, not the platform team's. */}
             {maySetPersonDetails && (

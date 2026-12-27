@@ -150,7 +150,9 @@ Everyone else sees both charts read-only. `teamStructure` is deliberately
 narrower than `masterData`, which also admits Platform Admin: a department's
 name, description and archived flag are a lookup list the platform team
 maintains, while which team sits inside which, who heads it, and who belongs to
-it is the people side of the house (assigning a head also updates reporting
+it is the people side of the house. Who belongs to a team is set on **Users &
+Roles** by those who edit general data (Super Admin, PnC Admin, PnC Ops; the
+last has no access to that screen), never by Platform Admin or Fin Admin (assigning a head also updates reporting
 lines, which govern confirmation, appraisal and peer feedback access). The
 database holds the same line, so a Platform Admin cannot reach past the route
 and nest teams or assign a head through PostgREST with the anon key (#220).
@@ -213,8 +215,9 @@ and calling a tool reads the directory as them.
   and PnC Ops; Fin Admin may grant Fin Admin and Fin Ops. Neither may grant
   the other group's roles, and neither may change their own role. Changing a
   person's role also needs authority over the role they hold now, so PnC Admin
-  cannot touch a Finance role holder, nor Fin Admin a PnC one. Fin Admin holds
-  `general: view` and so changes roles only, never a department. A role changed
+  cannot touch a Finance role holder, nor Fin Admin a PnC one. Fin Admin and
+  Platform Admin hold `general: view` and so change roles only, never a
+  department: a department's head manages everyone in it. A role changed
   in core grants nothing in the vault: vault membership is still a separate
   invite.
 - **Platform Admin can never widen sight of sensitive data** — not for others,

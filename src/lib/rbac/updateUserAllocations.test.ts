@@ -224,6 +224,33 @@ describe('updateUserAllocations', () => {
     expect(state.updatedAuth).toEqual([])
   })
 
+  // A department's head manages everyone in it, so a move changes who may read
+  // the person's reviews. Platform Admin changes roles here and nothing else.
+  it('refuses a Platform Admin moving anyone, even someone whose role it may change', async () => {
+    account(ids.emp, 'emp@navgurukul.org', 'platform_ops')
+    as(ids.plat, 'platform_admin')
+    expect(await move(ids.emp, 'platform_ops', 'CEO Office')).toMatchObject({
+      success: false,
+      error: 'Your role can change a user’s role, not their department.',
+    })
+    expect((await move(ids.emp, 'platform_ops', 'None')).success).toBe(true)
+    expect(state.employeeUpdates).toEqual([])
+    expect(state.updatedAuth).toEqual([])
+  })
+
+  it.each([
+    ['platform_admin', ids.plat, 'platform_ops'],
+    ['fin_admin', ids.fin, 'fin_ops'],
+  ])('leaves the department alone when %s changes only a role', async (role, actor, granted) => {
+    // The account's copy of the team may be older than the employee record,
+    // and a role change is not a move.
+    state.users[ids.emp].user_metadata.team = 'Growth'
+    as(actor, role)
+    expect((await move(ids.emp, granted, 'Growth')).success).toBe(true)
+    expect(state.employeeUpdates).toEqual([])
+    expect(state.authAttrs[0].user_metadata.team).toBe('Growth')
+  })
+
   it('lets a PnC Admin make an employee PnC Admin or PnC Ops', async () => {
     as(ids.pnc, 'pnc_admin')
     expect((await move(ids.emp, 'pnc_ops', 'None')).success).toBe(true)

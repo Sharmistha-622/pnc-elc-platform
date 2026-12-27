@@ -138,6 +138,16 @@ describe('createUserWithRole', () => {
     expect((await createUserWithRole({ email: 'b@navgurukul.org', role: 'platform_ops' })).success).toBe(true)
   })
 
+  // A department's head manages everyone in it, so naming one for a new
+  // account is a change to who may read that person's reviews.
+  it('refuses Platform Admin a department, and creates nothing', async () => {
+    as('platform_admin')
+    const res = await createUserWithRole({ email: 'a@navgurukul.org', role: 'platform_ops', team: 'CEO Office' })
+    expect(res).toEqual({ success: false, error: 'Your role can set a user’s role, not their department.' })
+    expect(state.created).toEqual([])
+    expect(state.synced).toEqual([])
+  })
+
   it('refuses the lifecycle roles and the owner role', async () => {
     as('super_admin')
     for (const role of ['employee', 'manager', 'candidate', 'super_admin'] as const) {
