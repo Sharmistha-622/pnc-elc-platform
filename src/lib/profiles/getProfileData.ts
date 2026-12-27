@@ -11,6 +11,8 @@ export type EmployeeDetail = {
   status: string
   employee_type: string
   team: string | null
+  headsDepartment: string | null
+  reportsTo: { name: string; source: 'department_head' | 'explicit' } | null
 }
 
 export async function getProfileData(employeeId: string) {
@@ -43,6 +45,8 @@ export async function getProfileData(employeeId: string) {
         exit_date,
         status,
         team,
+        manager_source,
+        manager:manager_id ( name ),
         employee_types ( name ),
         teams ( name )
       `)
@@ -59,6 +63,8 @@ export async function getProfileData(employeeId: string) {
           joining_date,
           status,
           team,
+          manager_source,
+          manager:manager_id ( name ),
           employee_types ( name ),
           teams ( name )
         `)
@@ -70,14 +76,33 @@ export async function getProfileData(employeeId: string) {
     return withExit.data
   }
 
-  const [profileResult, relationTypesResult, idProofTypesResult, employeeData] = await Promise.all([
+  const [profileResult, relationTypesResult, idProofTypesResult, employeeData, headedDeptResult] = await Promise.all([
     access.identity
       ? supabase.from('employee_profiles').select('*').eq('employee_id', employeeId).maybeSingle()
       : Promise.resolve({ data: null }),
     supabase.from('relationship_types').select('*').order('name'),
     supabase.from('id_proof_types').select('*').order('name'),
     getEmployee(),
+    supabase
+      .from('departments')
+      .select('name')
+      .eq('head_of_department_id', employeeId)
+      .eq('is_archived', false)
+      .order('name')
+      .limit(1),
   ])
+
+  const managerRaw = (employeeData as any)?.manager
+  const managerRow = Array.isArray(managerRaw) ? managerRaw[0] : managerRaw
+  const managerName =
+    typeof managerRow?.name === 'string' && managerRow.name.trim() ? managerRow.name : null
+  const managerSource: 'department_head' | 'explicit' =
+    (employeeData as any)?.manager_source === 'department_head' ? 'department_head' : 'explicit'
+
+  const headedRaw = headedDeptResult?.data
+  const headedRow = Array.isArray(headedRaw) ? headedRaw[0] : headedRaw
+  const headsDepartment =
+    typeof headedRow?.name === 'string' && headedRow.name.trim() ? headedRow.name : null
 
   const employee: EmployeeDetail | null = employeeData
     ? {
@@ -89,6 +114,8 @@ export async function getProfileData(employeeId: string) {
         status: employeeData.status || 'active',
         employee_type: (employeeData.employee_types as any)?.name || 'Full-Time',
         team: departmentOf(employeeData as { team?: string | null; teams?: { name?: string | null } | null }),
+        headsDepartment,
+        reportsTo: managerName ? { name: managerName, source: managerSource } : null,
       }
     : null
 
