@@ -6,6 +6,7 @@ import {
   updateDepartment,
   toggleArchiveDepartment,
   pickDepartmentUpdates,
+  headRefusal,
 } from '@/lib/departments/service';
 import { MOVE_REFUSALS, validateTeamParent, type TeamRecord } from '@/lib/org/teamTree';
 
@@ -40,6 +41,29 @@ async function parentRefusal(teamId: string | null, parentId: unknown): Promise<
   if (typeof parentId !== 'string' || !parentId.trim()) return 'That parent team is not valid.';
   const refusal = validateTeamParent(await teamRecords(), teamId, parentId);
   return refusal ? MOVE_REFUSALS[refusal] : null;
+}
+
+/**
+ * The two head columns to write for a requested head id (`null` unassigns),
+ * or the response refusing it. Setting an HOD is `teamStructure` (Super Admin
+ * and PnC Admin only), and the stored name always comes from the active
+ * employee record rather than free text from the request.
+ */
+async function headColumns(headId: unknown) {
+  const access = await guard('teamStructure');
+  if (!access.ok) {
+    return { refused: NextResponse.json({ success: false, error: access.error }, { status: 403 }) };
+  }
+  if (headId === null) {
+    return { columns: { head_of_department_id: null, head_of_department_name: null } };
+  }
+  const head = await headRefusal(headId);
+  if ('error' in head) {
+    return { refused: NextResponse.json({ success: false, error: head.error }, { status: 400 }) };
+  }
+  return {
+    columns: { head_of_department_id: head.employee.id, head_of_department_name: head.employee.name },
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -82,11 +106,16 @@ export async function POST(req: NextRequest) {
       if (refusal) return NextResponse.json({ success: false, error: refusal }, { status: 400 });
     }
 
+    const head =
+      'head_of_department_id' in body && body.head_of_department_id !== undefined
+        ? await headColumns(body.head_of_department_id)
+        : null;
+    if (head?.refused) return head.refused;
+
     const newDepartment = await createDepartment({
       name: body.name.trim(),
       parent_id: wantsParent ? String(body.parent_id) : null,
-      head_of_department_id: body.head_of_department_id || null,
-      head_of_department_name: body.head_of_department_name || null,
+      ...(head?.columns ?? { head_of_department_id: null, head_of_department_name: null }),
       description: body.description || null,
     });
 
@@ -128,6 +157,12 @@ export async function PATCH(req: NextRequest) {
       }
       const refusal = await parentRefusal(id, updates.parent_id);
       if (refusal) return NextResponse.json({ success: false, error: refusal }, { status: 400 });
+    }
+
+    if ('head_of_department_id' in updates) {
+      const head = await headColumns(updates.head_of_department_id);
+      if (head.refused) return head.refused;
+      Object.assign(updates, head.columns);
     }
 
     if ('name' in updates) {

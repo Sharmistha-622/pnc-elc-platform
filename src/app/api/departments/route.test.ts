@@ -11,6 +11,7 @@ import { NextRequest } from 'next/server'
 const state = vi.hoisted(() => ({
   role: 'pnc_admin' as string,
   departments: [] as { id: string; name: string; parent_id: string | null }[],
+  activeEmployees: new Map<string, { id: string; name: string }>(),
   created: [] as unknown[],
   updated: [] as unknown[],
 }))
@@ -28,22 +29,36 @@ vi.mock('@/lib/rbac/guard', () => ({
   },
 }))
 
-vi.mock('@/lib/departments/service', async () => ({
-  ...(await vi.importActual<typeof import('@/lib/departments/service')>('@/lib/departments/service')),
-  getDepartments: async () => state.departments,
-  createDepartment: async (input: unknown) => {
-    state.created.push(input)
-    return { id: 'new', ...(input as object) }
-  },
-  updateDepartment: async (id: string, updates: unknown) => {
-    state.updated.push({ id, updates })
-    return { id, ...(updates as object) }
-  },
-  toggleArchiveDepartment: async (id: string, is_archived: boolean) => {
-    state.updated.push({ id, updates: { is_archived } })
-    return { id, is_archived }
-  },
-}))
+vi.mock('@/lib/departments/service', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/departments/service')>(
+    '@/lib/departments/service'
+  )
+  const { isUuid } = await vi.importActual<typeof import('@/lib/offboarding/records')>(
+    '@/lib/offboarding/records'
+  )
+  return {
+    ...actual,
+    getDepartments: async () => state.departments,
+    headRefusal: async (headId: unknown) => {
+      if (!isUuid(headId)) return { error: 'That head of department is not valid.' }
+      const emp = state.activeEmployees.get(headId)
+      if (!emp) return { error: 'The head of department must be an active employee.' }
+      return { employee: emp }
+    },
+    createDepartment: async (input: unknown) => {
+      state.created.push(input)
+      return { id: 'new', employee_count: 0, ...(input as object) }
+    },
+    updateDepartment: async (id: string, updates: unknown) => {
+      state.updated.push({ id, updates })
+      return { id, employee_count: 0, ...(updates as object) }
+    },
+    toggleArchiveDepartment: async (id: string, is_archived: boolean) => {
+      state.updated.push({ id, updates: { is_archived } })
+      return { id, is_archived, employee_count: 0 }
+    },
+  }
+})
 
 const { POST, PATCH } = await import('./route')
 
@@ -66,9 +81,13 @@ const FOUR_DEEP = [
   { id: 'd9', name: 'Finance', parent_id: null },
 ]
 
+const ASHA_ID = '11111111-1111-4111-8111-111111111111'
+const GONE_ID = '22222222-2222-4222-8222-222222222222'
+
 beforeEach(() => {
   state.role = 'pnc_admin'
   state.departments = FOUR_DEEP.map((d) => ({ ...d }))
+  state.activeEmployees = new Map([[ASHA_ID, { id: ASHA_ID, name: 'Asha Rao' }]])
   state.created = []
   state.updated = []
 })
@@ -207,5 +226,113 @@ describe('PATCH /api/departments: only the fields it means to change', () => {
     const res = await send(PATCH, { id: 'd9' })
     expect(res.status).toBe(400)
     expect(state.updated).toEqual([])
+  })
+})
+
+describe('head_of_department_id: validated and gated on teamStructure (#275)', () => {
+  it('POST writes both id and derived employee name, ignoring free-text head_of_department_name', async () => {
+    const res = await send(POST, {
+      name: 'Platform Dev',
+      head_of_department_id: ASHA_ID,
+      head_of_department_name: 'Spoofed Name',
+    })
+    expect(res.status).toBe(201)
+    expect(state.created).toEqual([
+      expect.objectContaining({
+        name: 'Platform Dev',
+        head_of_department_id: ASHA_ID,
+        head_of_department_name: 'Asha Rao',
+      }),
+    ])
+  })
+
+  it('POST ignores free-text head_of_department_name when no id is sent', async () => {
+    const res = await send(POST, {
+      name: 'Operations',
+      head_of_department_name: 'Free Text Boss',
+    })
+    expect(res.status).toBe(201)
+    expect(state.created).toEqual([
+      expect.objectContaining({
+        name: 'Operations',
+        head_of_department_id: null,
+        head_of_department_name: null,
+      }),
+    ])
+  })
+
+  it('POST refuses non-UUID and unknown/inactive head_of_department_id with 400', async () => {
+    for (const bad of ['not-a-uuid', '', 42, {}, GONE_ID]) {
+      state.created = []
+      const res = await send(POST, { name: 'Lab', head_of_department_id: bad })
+      expect(res.status).toBe(400)
+      expect(state.created).toEqual([])
+    }
+  })
+
+  it('POST refuses a Platform Admin setting head_of_department_id with 403', async () => {
+    state.role = 'platform_admin'
+    const res = await send(POST, { name: 'Lab', head_of_department_id: ASHA_ID })
+    expect(res.status).toBe(403)
+    expect(await res.json()).toMatchObject({ success: false, error: REFUSED })
+    expect(state.created).toEqual([])
+  })
+
+  it('PATCH updates both id and derived name for an active employee', async () => {
+    const res = await send(PATCH, {
+      id: 'd9',
+      head_of_department_id: ASHA_ID,
+      head_of_department_name: 'Ignored Text',
+    })
+    expect(res.status).toBe(200)
+    expect(state.updated).toEqual([
+      {
+        id: 'd9',
+        updates: {
+          head_of_department_id: ASHA_ID,
+          head_of_department_name: 'Asha Rao',
+        },
+      },
+    ])
+  })
+
+  it('PATCH clears both head columns when head_of_department_id is null', async () => {
+    const res = await send(PATCH, { id: 'd9', head_of_department_id: null })
+    expect(res.status).toBe(200)
+    expect(state.updated).toEqual([
+      {
+        id: 'd9',
+        updates: {
+          head_of_department_id: null,
+          head_of_department_name: null,
+        },
+      },
+    ])
+  })
+
+  it('PATCH drops free-text head_of_department_name when sent alone', async () => {
+    const res = await send(PATCH, { id: 'd9', head_of_department_name: 'Free Text' })
+    expect(res.status).toBe(400)
+    expect(state.updated).toEqual([])
+  })
+
+  it('PATCH refuses non-UUID and unknown/inactive head_of_department_id with 400', async () => {
+    for (const bad of ['not-a-uuid', '', 42, {}, GONE_ID]) {
+      state.updated = []
+      const res = await send(PATCH, { id: 'd9', head_of_department_id: bad })
+      expect(res.status).toBe(400)
+      expect(state.updated).toEqual([])
+    }
+  })
+
+  it('PATCH refuses a Platform Admin setting or clearing head_of_department_id with 403', async () => {
+    state.role = 'platform_admin'
+    for (const value of [ASHA_ID, null]) {
+      state.updated = []
+      const res = await send(PATCH, { id: 'd9', head_of_department_id: value })
+      expect(res.status).toBe(403)
+      expect(await res.json()).toMatchObject({ success: false, error: REFUSED })
+      expect(state.updated).toEqual([])
+    }
   })
 })

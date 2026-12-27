@@ -159,6 +159,7 @@ export function EditUserDialog({
               name: team,
               parent_id: null,
               is_archived: true,
+              employee_count: 0,
               created_at: "",
               updated_at: "",
             },
