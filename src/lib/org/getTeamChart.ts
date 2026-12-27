@@ -151,6 +151,10 @@ const toPerson = (row: PersonRow, typeNames: Map<string, string>, avatars: Map<s
   managerId: row.manager_id,
 })
 
+/** Leader and root cards sit outside the team lanes, so they carry this themselves. */
+const headsOwnTeam = (row: PersonRow, teams: TeamRecord[]): boolean =>
+  teams.some((t) => t.id === row.department_id && t.headEmployeeId === row.id)
+
 /**
  * Photos for the people the caller may already see an email for. Account
  * metadata is read with the service-role client, after the caller's guard,
@@ -236,6 +240,7 @@ export const getMyTeamChart = async (): Promise<TeamChartResult> => {
         person: toPerson(viewerRow, typeNames, avatars),
         teamName: teams.find((t) => t.id === viewerRow.department_id)?.name ?? null,
         directReports: line.filter((r) => r.manager_id === employee.id).length,
+        isHead: headsOwnTeam(viewerRow, teams),
       },
       tree,
       stats: treeStats(tree, 1),
@@ -294,6 +299,7 @@ export const getOrgChart = async (feature: 'orgChart' | 'employees' = 'orgChart'
       person: toPerson(r, typeNames, avatars),
       teamName: (r.department_id ? teamNameById.get(r.department_id) : null) ?? null,
       directReports: directReportCounts.get(r.id) ?? 0,
+      isHead: headsOwnTeam(r, teams),
     }))
     .sort((a, b) => a.person.name.localeCompare(b.person.name, undefined, { sensitivity: 'base' }))
 

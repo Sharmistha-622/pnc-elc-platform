@@ -4,14 +4,13 @@ import Link from 'next/link'
 import { Mail, UserRound } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { useHoverCardKeyboard } from '@/hooks/useHoverCardKeyboard'
 import type { TeamHue } from '@/lib/org/teamPalette'
 import type { TeamPerson } from '@/lib/org/teamTree'
-import { tone } from '@/lib/ui/tone'
 import { cn } from '@/lib/utils'
 
+import { HeadBadge } from './HeadBadge'
 import { PersonAvatar } from './PersonAvatar'
 import { chartItemId, useTeamChart } from './TeamChartContext'
 
@@ -54,14 +53,7 @@ export const PersonRow = ({ person, teamName, hue, isHead = false }: PersonRowPr
           <span className="truncate text-sm font-semibold text-foreground" title={person.name}>
             {person.name}
           </span>
-          {isHead ? (
-            <Badge
-              variant="outline"
-              className={cn('shrink-0 rounded-md px-1.5 py-0 text-[10px] font-semibold', tone('accent', 'soft'))}
-            >
-              Head
-            </Badge>
-          ) : null}
+          {isHead ? <HeadBadge teamName={teamName} /> : null}
         </span>
         <span className="truncate text-sm text-slate-600 dark:text-slate-400" title={person.subtitle}>
           {person.subtitle}
@@ -82,7 +74,7 @@ export const PersonRow = ({ person, teamName, hue, isHead = false }: PersonRowPr
             type="button"
             className={rowClassName}
             data-team-chart-item={itemId}
-            aria-label={`${person.name}, ${person.subtitle}`}
+            aria-label={[person.name, isHead ? `Head of ${teamName}` : null, person.subtitle].filter(Boolean).join(', ')}
             {...card.triggerProps}
           >
             {body}

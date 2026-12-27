@@ -191,4 +191,51 @@ describe('getOrgChart', () => {
     const pnc = flattenTeams(result.chart.tree.teams).find((t) => t.id === 'pnc')
     expect(pnc?.headEmployeeId).toBeNull()
   })
+
+  it('marks heads before the team-tree migration too', async () => {
+    isMigrated = false
+    const result = await getOrgChart()
+    if (!result.ok) throw new Error(result.error)
+    expect(result.chart.tree.teams.find((t) => t.id === 'platform')?.headEmployeeId).toBe('a')
+    expect(result.chart.tree.teams.find((t) => t.id === 'pnc')?.headEmployeeId).toBeNull()
+  })
+
+  // A head with nobody above them is drawn as a leader, not as a team row.
+  it('says whether a top-level leader heads their own team', async () => {
+    const before = await getOrgChart()
+    if (!before.ok) throw new Error(before.error)
+    expect(before.chart.leaders?.[0].isHead).toBe(false)
+
+    const ceo = DATA.departments[0]
+    ceo.head_of_department_id = 'me'
+    try {
+      const after = await getOrgChart()
+      if (!after.ok) throw new Error(after.error)
+      expect(after.chart.leaders?.[0].isHead).toBe(true)
+    } finally {
+      ceo.head_of_department_id = null
+    }
+  })
+})
+
+describe('getMyTeamChart: the viewer as head', () => {
+  beforeEach(() => {
+    isMigrated = true
+  })
+
+  it('says whether the viewer heads their own team', async () => {
+    const before = await getMyTeamChart()
+    if (!before.ok) throw new Error(before.error)
+    expect(before.chart.root).toMatchObject({ isHead: false })
+
+    const ceo = DATA.departments[0]
+    ceo.head_of_department_id = 'me'
+    try {
+      const after = await getMyTeamChart()
+      if (!after.ok) throw new Error(after.error)
+      expect(after.chart.root).toMatchObject({ isHead: true })
+    } finally {
+      ceo.head_of_department_id = null
+    }
+  })
 })
