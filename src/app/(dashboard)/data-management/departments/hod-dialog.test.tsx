@@ -6,13 +6,31 @@ import {
   canSubmitHodDialog,
   fetchHodPreview,
   HodPreviewPanel,
+  previewAnnouncement,
   REPORTING_LINE_NOTE,
   saveHodAssignment,
+  visiblePeople,
+  type HodPreviewData,
   type HodPreviewState,
 } from './_components/edit-hod-dialog';
 
 const DEPT_ID = '00000000-0000-0000-0000-0000000000d1';
 const HEAD_ID = '00000000-0000-0000-0000-0000000000a1';
+
+const data = (over: Partial<HodPreviewData> = {}): HodPreviewData => ({
+  moving: [],
+  keeping: [],
+  headHasNoManager: false,
+  newHead: { id: HEAD_ID, name: 'Asha Kumar' },
+  clearing: false,
+  ...over,
+});
+
+const render = (over: Partial<HodPreviewData> = {}) =>
+  renderToStaticMarkup(<HodPreviewPanel preview={{ status: 'ready', data: data(over) }} />);
+
+const people = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Person ${i + 1}` }));
 
 describe('EditHodDialog preview and save behaviour', () => {
   it('loads the preview when a person is picked, and names who moves', async () => {
@@ -42,12 +60,7 @@ describe('EditHodDialog preview and save behaviour', () => {
       },
     });
 
-    const html = renderToStaticMarkup(
-      <HodPreviewPanel
-        preview={{ status: 'ready', data: result.ok ? result.data : { moving: [], keeping: [], headHasNoManager: false } }}
-        chosenHeadName="Asha Kumar"
-      />
-    );
+    const html = render(result.ok ? result.data : {});
     expect(html).toContain('Will report to Asha Kumar (1)');
     expect(html).toContain('Dev Mehta');
     expect(html).toContain(REPORTING_LINE_NOTE.replace(/'/g, '&#x27;'));
@@ -63,12 +76,12 @@ describe('EditHodDialog preview and save behaviour', () => {
           { id: 'e3', name: 'Mira Nair', reason: 'manages_the_head' },
         ],
         headHasNoManager: true,
+        newHead: { id: HEAD_ID, name: 'Asha Kumar' },
+        clearing: false,
       },
     };
 
-    const html = renderToStaticMarkup(
-      <HodPreviewPanel preview={preview} chosenHeadName="Asha Kumar" />
-    );
+    const html = renderToStaticMarkup(<HodPreviewPanel preview={preview} />);
     expect(html).toContain('Kiran Rao');
     expect(html).toContain('manager set directly');
     expect(html).toContain('Mira Nair');
@@ -76,15 +89,64 @@ describe('EditHodDialog preview and save behaviour', () => {
     expect(html).toContain('Asha Kumar has no manager set on their own profile.');
   });
 
-  it('says nobody moves for a department with no members', () => {
-    const html = renderToStaticMarkup(
-      <HodPreviewPanel
-        preview={{ status: 'ready', data: { moving: [], keeping: [], headHasNoManager: false } }}
-        chosenHeadName="Asha Kumar"
-      />
+  it('does not claim nothing will change when the preview lists nobody', () => {
+    // Also what a caller the database refused gets back.
+    const html = render();
+    expect(html).toContain('This preview lists no reporting lines to change.');
+    expect(html).not.toContain('Nobody moves');
+    expect(html).toContain(
+      'people who join this team, or a sub-team with no head of its own, will report to Asha Kumar, unless their manager is set directly or they manage Asha Kumar.'
     );
-    expect(html).toContain('Nobody moves');
-    expect(html).toContain('no reporting lines will change');
+  });
+
+  it('names the inherited head, and their new access, when the head is cleared', () => {
+    const html = render({
+      clearing: true,
+      newHead: { id: 'h2', name: 'Mira Nair' },
+      moving: [{ id: 'e1', name: 'Dev Mehta' }],
+      keeping: [{ id: 'e3', name: 'Sunil Rao', reason: 'manages_the_head' }],
+    });
+    expect(html).toContain('takes the head of a team above it: Mira Nair.');
+    expect(html).toContain('Will report to Mira Nair (1)');
+    expect(html).toContain('Mira Nair will be able to open their confirmations, appraisals and peer feedback.');
+    expect(html).toContain('manages Mira Nair');
+    expect(html).not.toContain('manages the new head');
+  });
+
+  it('says people will have no manager when no team above has a head', () => {
+    const html = render({ clearing: true, newHead: null, moving: [{ id: 'e1', name: 'Dev Mehta' }] });
+    expect(html).toContain('no team above this one has a head');
+    expect(html).toContain('Will have no manager (1)');
+    expect(html).toContain('will have no manager unless one is set directly');
+    expect(html).not.toContain('will be able to open');
+  });
+
+  it('keeps one status region through loading, result and error', () => {
+    const states: HodPreviewState[] = [
+      { status: 'loading' },
+      { status: 'ready', data: data({ moving: people(3) }) },
+      { status: 'error', message: 'The reporting lines could not be previewed.' },
+    ];
+    for (const preview of states) {
+      const html = renderToStaticMarkup(<HodPreviewPanel preview={preview} />);
+      expect(html.startsWith(`<p role="status" class="sr-only">${previewAnnouncement(preview)}</p>`)).toBe(true);
+      expect(html).not.toContain('role="alert"');
+    }
+    expect(previewAnnouncement(states[1])).toBe('3 people will report to Asha Kumar.');
+    expect(
+      previewAnnouncement({ status: 'ready', data: data({ clearing: true, newHead: null, moving: people(1) }) })
+    ).toBe('1 person will have no manager.');
+  });
+
+  it('cuts a long list short, with a button to show all of it', () => {
+    const html = render({ moving: people(7) });
+    expect(html).toContain('Person 5');
+    expect(html).not.toContain('Person 6');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('Show all 7');
+    expect(html).toContain('type="button"');
+    expect(visiblePeople(people(7), true)).toHaveLength(7);
+    expect(render({ moving: people(5) })).not.toContain('Show all');
   });
 
   it('does not enable Save until the preview has loaded', () => {
@@ -92,13 +154,13 @@ describe('EditHodDialog preview and save behaviour', () => {
     expect(canSubmitHodDialog({ status: 'error', message: 'Failed' }, false)).toBe(false);
     expect(
       canSubmitHodDialog(
-        { status: 'ready', data: { moving: [], keeping: [], headHasNoManager: false } },
+        { status: 'ready', data: data() },
         true
       )
     ).toBe(false);
     expect(
       canSubmitHodDialog(
-        { status: 'ready', data: { moving: [], keeping: [], headHasNoManager: false } },
+        { status: 'ready', data: data() },
         false
       )
     ).toBe(true);

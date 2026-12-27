@@ -1,6 +1,7 @@
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { profileAccess } from './access'
 import { departmentOf } from '@/lib/employees/department'
+import { headedTeamFor, type DepartmentRow, type ReportsTo } from './reportingLine'
 
 export type EmployeeDetail = {
   id: string
@@ -12,7 +13,7 @@ export type EmployeeDetail = {
   employee_type: string
   team: string | null
   headsDepartment: string | null
-  reportsTo: { name: string; source: 'department_head' | 'explicit' } | null
+  reportsTo: ReportsTo | null
 }
 
 export async function getProfileData(employeeId: string) {
@@ -45,6 +46,8 @@ export async function getProfileData(employeeId: string) {
         exit_date,
         status,
         team,
+        department_id,
+        manager_id,
         manager_source,
         manager:manager_id ( name ),
         employee_types ( name ),
@@ -63,6 +66,8 @@ export async function getProfileData(employeeId: string) {
           joining_date,
           status,
           team,
+          department_id,
+          manager_id,
           manager_source,
           manager:manager_id ( name ),
           employee_types ( name ),
@@ -76,7 +81,7 @@ export async function getProfileData(employeeId: string) {
     return withExit.data
   }
 
-  const [profileResult, relationTypesResult, idProofTypesResult, employeeData, headedDeptResult] = await Promise.all([
+  const [profileResult, relationTypesResult, idProofTypesResult, employeeData, departmentsResult] = await Promise.all([
     access.identity
       ? supabase.from('employee_profiles').select('*').eq('employee_id', employeeId).maybeSingle()
       : Promise.resolve({ data: null }),
@@ -85,11 +90,8 @@ export async function getProfileData(employeeId: string) {
     getEmployee(),
     supabase
       .from('departments')
-      .select('name')
-      .eq('head_of_department_id', employeeId)
-      .eq('is_archived', false)
-      .order('name')
-      .limit(1),
+      .select('id, name, parent_id, head_of_department_id, is_archived')
+      .order('name'),
   ])
 
   const managerRaw = (employeeData as any)?.manager
@@ -99,10 +101,10 @@ export async function getProfileData(employeeId: string) {
   const managerSource: 'department_head' | 'explicit' =
     (employeeData as any)?.manager_source === 'department_head' ? 'department_head' : 'explicit'
 
-  const headedRaw = headedDeptResult?.data
-  const headedRow = Array.isArray(headedRaw) ? headedRaw[0] : headedRaw
+  // Archived teams stay in the list: `department_head_for` walks through them.
+  const departments = (departmentsResult?.data ?? []) as DepartmentRow[]
   const headsDepartment =
-    typeof headedRow?.name === 'string' && headedRow.name.trim() ? headedRow.name : null
+    departments.find((d) => d.head_of_department_id === employeeId && !d.is_archived)?.name || null
 
   const employee: EmployeeDetail | null = employeeData
     ? {
@@ -115,7 +117,17 @@ export async function getProfileData(employeeId: string) {
         employee_type: (employeeData.employee_types as any)?.name || 'Full-Time',
         team: departmentOf(employeeData as { team?: string | null; teams?: { name?: string | null } | null }),
         headsDepartment,
-        reportsTo: managerName ? { name: managerName, source: managerSource } : null,
+        reportsTo: managerName
+          ? {
+              name: managerName,
+              source: managerSource,
+              headOf: headedTeamFor(
+                departments,
+                (employeeData as any).department_id ?? null,
+                (employeeData as any).manager_id ?? null,
+              ),
+            }
+          : null,
       }
     : null
 

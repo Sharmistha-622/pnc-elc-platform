@@ -17,8 +17,16 @@ import { getProfileData } from './getProfileData'
 
 interface Fixture {
   employee: Record<string, unknown> | null
-  headedDepartments: { name: string }[]
+  departments: Record<string, unknown>[]
 }
+
+const team = (id: string, name: string, head: string | null, parent: string | null = null) => ({
+  id,
+  name,
+  parent_id: parent,
+  head_of_department_id: head,
+  is_archived: false,
+})
 
 function makeSupabase(fixture: Fixture) {
   return {
@@ -35,13 +43,7 @@ function makeSupabase(fixture: Fixture) {
       if (table === 'departments') {
         return {
           select: () => ({
-            eq: () => ({
-              eq: () => ({
-                order: () => ({
-                  limit: async () => ({ data: fixture.headedDepartments, error: null }),
-                }),
-              }),
-            }),
+            order: async () => ({ data: fixture.departments, error: null }),
           }),
         }
       }
@@ -84,7 +86,7 @@ describe('getProfileData — head of department and reporting line', () => {
           employee_types: { name: 'Full-Time' },
           teams: { name: 'Platform' },
         },
-        headedDepartments: [{ name: 'Platform' }],
+        departments: [team('d1', 'Platform', 'emp-1')],
       })
     )
 
@@ -107,7 +109,7 @@ describe('getProfileData — head of department and reporting line', () => {
           employee_types: { name: 'Full-Time' },
           teams: { name: 'Platform' },
         },
-        headedDepartments: [],
+        departments: [],
       })
     )
 
@@ -115,7 +117,33 @@ describe('getProfileData — head of department and reporting line', () => {
     expect(result.employee?.reportsTo).toEqual({
       name: 'Asha Kumar',
       source: 'department_head',
+      headOf: null,
     })
+  })
+
+  it.each([
+    ['their own team', 'emp-head', null, 'Payments'],
+    ['the team above, when their own has no head', null, 'emp-head', 'Platform'],
+    ['no team, when a different person heads theirs', 'emp-other', 'emp-head', null],
+  ])('names %s as the one the manager heads', async (_, own, above, expected) => {
+    mockCreateServerSupabaseClient.mockResolvedValue(
+      makeSupabase({
+        employee: {
+          id: 'emp-2',
+          name: 'Dev Mehta',
+          joining_date: '2024-05-01',
+          status: 'active',
+          department_id: 'd2',
+          manager_id: 'emp-head',
+          manager_source: 'department_head',
+          manager: { name: 'Asha Kumar' },
+        },
+        departments: [team('d1', 'Platform', above), team('d2', 'Payments', own, 'd1')],
+      })
+    )
+
+    const result = await getProfileData('emp-2')
+    expect(result.employee?.reportsTo?.headOf).toBe(expected)
   })
 
   it('reports an explicitly set manager as explicit', async () => {
@@ -133,7 +161,7 @@ describe('getProfileData — head of department and reporting line', () => {
           employee_types: { name: 'Full-Time' },
           teams: { name: 'Platform' },
         },
-        headedDepartments: [],
+        departments: [],
       })
     )
 
@@ -141,6 +169,7 @@ describe('getProfileData — head of department and reporting line', () => {
     expect(result.employee?.reportsTo).toEqual({
       name: 'Mira Nair',
       source: 'explicit',
+      headOf: null,
     })
   })
 
@@ -159,7 +188,7 @@ describe('getProfileData — head of department and reporting line', () => {
           employee_types: { name: 'Intern' },
           teams: null,
         },
-        headedDepartments: [],
+        departments: [],
       })
     )
 

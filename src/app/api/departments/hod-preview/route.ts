@@ -67,6 +67,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'That department is not valid.' }, { status: 400 });
     }
     // The same refusal the save gives, so a head it would reject is never previewed.
+    let chosenName: string | null = null;
     if (headId !== null) {
       const head = await headRefusal(headId);
       if ('error' in head) {
@@ -75,34 +76,49 @@ export async function GET(req: NextRequest) {
       // The stored spelling: the query takes either case, but the ids it is
       // compared with below come back lower-case.
       headId = head.employee.id;
+      chosenName = head.employee.name;
     }
 
     const supabase = await createServerSupabaseClient();
 
+    // Who the team's people would report to once saved. `name` is for the
+    // screen: an administrator has to see who is being given access.
+    let newHead: { id: string; name: string | null } | null = null;
     let headHasNoManager = false;
     if (headId !== null) {
       const own = await supabase.from('employees').select('manager_id').eq('id', headId).maybeSingle();
       check(own.error);
       headHasNoManager = own.data?.manager_id === null;
+      newHead = { id: headId, name: chosenName };
+    } else {
+      const inherited = await inheritedHead(supabase, departmentId);
+      if (inherited) {
+        const named = await supabase.from('employees').select('name').eq('id', inherited).maybeSingle();
+        check(named.error);
+        newHead = { id: inherited, name: named.data?.name ?? null };
+      }
     }
 
-    const newHead = headId ?? (await inheritedHead(supabase, departmentId));
+    const newHeadId = newHead?.id ?? null;
     const claim = await supabase.rpc('hod_claim_set', {
       p_department_id: departmentId,
-      p_new_head: newHead,
+      p_new_head: newHeadId,
     });
     check(claim.error);
     const rows = (claim.data ?? []) as ClaimRow[];
 
     // A claimed person already reporting to that head is not moved by the save.
     const moving = rows
-      .filter((row) => row.claimed && row.current_manager_id !== newHead)
+      .filter((row) => row.claimed && row.current_manager_id !== newHeadId)
       .map((row) => ({ id: row.employee_id, name: row.employee_name }));
     const keeping = rows
       .filter((row) => row.skip_reason === 'explicit' || row.skip_reason === 'manages_the_head')
       .map((row) => ({ id: row.employee_id, name: row.employee_name, reason: row.skip_reason }));
 
-    return NextResponse.json({ success: true, data: { moving, keeping, headHasNoManager } });
+    return NextResponse.json({
+      success: true,
+      data: { moving, keeping, headHasNoManager, newHead, clearing: headId === null },
+    });
   } catch {
     return NextResponse.json(
       { success: false, error: 'The reporting lines could not be previewed.' },

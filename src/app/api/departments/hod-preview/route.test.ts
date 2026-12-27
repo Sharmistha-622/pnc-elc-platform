@@ -125,6 +125,8 @@ describe('GET /api/departments/hod-preview', () => {
           { id: 'e3', name: 'Sunil Rao', reason: 'manages_the_head' },
         ],
         headHasNoManager: false,
+        newHead: { id: HEAD, name: 'Asha Kumar' },
+        clearing: false,
       },
     })
     expect(state.calls).toEqual([
@@ -155,7 +157,13 @@ describe('GET /api/departments/hod-preview', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
       success: true,
-      data: { moving: [], keeping: [], headHasNoManager: false },
+      data: {
+        moving: [],
+        keeping: [],
+        headHasNoManager: false,
+        newHead: { id: HEAD, name: 'Asha Kumar' },
+        clearing: false,
+      },
     })
   })
 
@@ -167,13 +175,20 @@ describe('GET /api/departments/hod-preview', () => {
 
   it('previews clearing the head against the head the team would then inherit', async () => {
     state.inherited = PARENT_HEAD
+    state.employees.push({ id: PARENT_HEAD, name: 'Mira Nair', status: 'active', manager_id: BOSS })
     state.claim = [member('e1', 'Dev Mehta', null, HEAD), member('e4', 'Meera Iyer', null, PARENT_HEAD)]
     const { data } = await (await preview({ departmentId: DEPT })).json()
     expect(state.calls).toEqual([
       { fn: 'department_head_for', args: { p_department_id: PARENT } },
       { fn: 'hod_claim_set', args: { p_department_id: DEPT, p_new_head: PARENT_HEAD } },
     ])
-    expect(data).toEqual({ moving: [{ id: 'e1', name: 'Dev Mehta' }], keeping: [], headHasNoManager: false })
+    expect(data).toEqual({
+      moving: [{ id: 'e1', name: 'Dev Mehta' }],
+      keeping: [],
+      headHasNoManager: false,
+      newHead: { id: PARENT_HEAD, name: 'Mira Nair' },
+      clearing: true,
+    })
   })
 
   it('previews clearing the head of a top-level team as leaving its people with no manager', async () => {
@@ -184,6 +199,15 @@ describe('GET /api/departments/hod-preview', () => {
       { fn: 'hod_claim_set', args: { p_department_id: DEPT, p_new_head: null } },
     ])
     expect(data.moving).toEqual([{ id: 'e1', name: 'Dev Mehta' }])
+    expect(data).toMatchObject({ newHead: null, clearing: true })
+  })
+
+  it('answers 500 when the inherited head cannot be named', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.inherited = PARENT_HEAD
+    state.failing = 'employees'
+    expect((await preview({ departmentId: DEPT })).status).toBe(500)
+    log.mockRestore()
   })
 
   it.each([

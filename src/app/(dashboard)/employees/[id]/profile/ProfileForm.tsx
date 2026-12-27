@@ -40,6 +40,7 @@ import {
 } from '@/components/ui/select';
 import { createOrUpdateProfile } from '@/lib/profiles/createOrUpdateProfile';
 import { EmployeeDetail } from '@/lib/profiles/getProfileData';
+import { reportingLineNote } from '@/lib/profiles/reportingLine';
 import { tone } from '@/lib/ui/tone';
 import {
   calculateTenure,
@@ -235,13 +236,7 @@ export function ProfileForm({
                 {employee.reportsTo && (
                   <span
                     className="flex items-center gap-1.5"
-                    title={
-                      employee.reportsTo.source === 'department_head'
-                        ? employee.team
-                          ? `from ${employee.team}`
-                          : 'from department head'
-                        : 'set for this person'
-                    }
+                    title={reportingLineNote(employee.reportsTo)}
                   >
                     <UserCheck className="size-3.5 text-muted-foreground" />
                     <span>Reports to {employee.reportsTo.name}</span>
