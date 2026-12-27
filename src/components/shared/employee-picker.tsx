@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Check, ChevronsUpDown, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -37,6 +37,63 @@ export interface EmployeePickerProps {
   emptyText?: string;
 }
 
+export interface ScrollReconciliationState {
+  isOpen: boolean;
+  disabled: boolean;
+  query: string;
+  resultIdsKey: string;
+}
+
+/** Filters pickable employees by name, email, or team (case-insensitive). */
+export const filterEmployees = (
+  employees: readonly PickableEmployee[],
+  query: string
+): PickableEmployee[] => {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...employees];
+  return employees.filter(
+    (e) =>
+      e.name.toLowerCase().includes(needle) ||
+      (e.email ?? '').toLowerCase().includes(needle) ||
+      (e.team ?? '').toLowerCase().includes(needle)
+  );
+};
+
+/** Clamps an active index to the current visible result list, or -1 when empty. */
+export const clampActiveIndex = (activeIndex: number, resultCount: number): number => {
+  if (resultCount <= 0) return -1;
+  if (activeIndex < 0) return 0;
+  return Math.min(activeIndex, resultCount - 1);
+};
+
+/** Stable key representing the ordered list of currently visible option ids. */
+export const visibleResultIdsKey = (results: readonly PickableEmployee[]): string =>
+  results.map((e) => e.id).join('\0');
+
+/**
+ * Reconciliation key for scrolling the active option into view.
+ *
+ * Changes on open/re-enable transitions, query edits, and visible row changes,
+ * and intentionally omits `activeIndex` so mouse hover never scrolls the list.
+ */
+export const scrollReconciliationKey = ({
+  isOpen,
+  disabled,
+  query,
+  resultIdsKey,
+}: ScrollReconciliationState): string | null =>
+  isOpen && !disabled ? `${query}\u001f${resultIdsKey}` : null;
+
+/** Scrolls the active `[aria-selected="true"]` option inside a listbox into view. */
+export const scrollActiveOptionIntoView = (
+  listbox: Pick<HTMLElement, 'querySelector'> | null | undefined
+): boolean => {
+  const activeOption = listbox?.querySelector?.<HTMLElement>('[aria-selected="true"]');
+  if (!activeOption) return false;
+  activeOption.scrollIntoView?.({ block: 'nearest' });
+  return true;
+};
+
 /** A searchable single-person picker over a list the caller supplies. */
 export const EmployeePicker = ({
   employees,
@@ -51,20 +108,49 @@ export const EmployeePicker = ({
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
   const baseId = useId();
   const valueId = `${baseId}-value`;
   const listId = `${baseId}-list`;
   const optionId = (employeeId: string) => `${baseId}-option-${employeeId}`;
 
   const selected = employees.find((e) => e.id === value);
-  const needle = query.trim().toLowerCase();
-  const results = employees.filter(
-    (e) =>
-      e.name.toLowerCase().includes(needle) ||
-      (e.email ?? '').toLowerCase().includes(needle) ||
-      (e.team ?? '').toLowerCase().includes(needle)
-  );
-  const active: PickableEmployee | undefined = results[Math.min(activeIndex, results.length - 1)];
+  const results = filterEmployees(employees, query);
+  const [prevResultCount, setPrevResultCount] = useState(results.length);
+  if (results.length !== prevResultCount) {
+    setPrevResultCount(results.length);
+    const clamped = results.length > 0 ? Math.min(activeIndex, results.length - 1) : 0;
+    if (clamped !== activeIndex) {
+      setActiveIndex(clamped);
+    }
+  }
+
+  const clampedIndex = clampActiveIndex(activeIndex, results.length);
+  const active: PickableEmployee | undefined = clampedIndex >= 0 ? results[clampedIndex] : undefined;
+  const isPopoverOpen = isOpen && !disabled;
+  const resultIdsKey = visibleResultIdsKey(results);
+  const reconciliationKey = scrollReconciliationKey({
+    isOpen,
+    disabled: Boolean(disabled),
+    query,
+    resultIdsKey,
+  });
+
+  // Runs when the Radix portal mounts the listbox on open or after re-enabling
+  // while open; stable callback identity avoids re-firing on hover renders.
+  const attachListRef = useCallback((node: HTMLUListElement | null) => {
+    listRef.current = node;
+    if (node) {
+      scrollActiveOptionIntoView(node);
+    }
+  }, []);
+
+  // Reconcile scroll position with the active option whenever visible rows,
+  // query, or open/disabled visibility changes — never on hover alone.
+  useLayoutEffect(() => {
+    if (reconciliationKey === null) return;
+    scrollActiveOptionIntoView(listRef.current);
+  }, [reconciliationKey]);
 
   const handleOpenChange = (open: boolean) => {
     setIsOpen(open);
@@ -119,7 +205,7 @@ export const EmployeePicker = ({
   return (
     <div className="flex w-full items-center gap-2">
       {/* `modal` so the list can still be scrolled when this sits in a Dialog. */}
-      <Popover open={isOpen && !disabled} onOpenChange={handleOpenChange} modal>
+      <Popover open={isPopoverOpen} onOpenChange={handleOpenChange} modal>
         <PopoverTrigger asChild>
           <Button
             ref={triggerRef}
@@ -160,6 +246,7 @@ export const EmployeePicker = ({
             onKeyDown={handleSearchKeyDown}
           />
           <ul
+            ref={attachListRef}
             id={listId}
             role="listbox"
             aria-label="People"
