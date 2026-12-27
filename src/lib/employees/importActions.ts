@@ -335,7 +335,11 @@ export async function runEmployeeImport(input: ImportFileInput): Promise<RunResu
     byManager.set(managerId, [...(byManager.get(managerId) ?? []), personId])
   }
   for (const [managerId, ids] of byManager) {
-    const { data, error } = await db.from('employees').update({ manager_id: managerId, updated_at: now }).in('id', ids).select('id')
+    const { data, error } = await db
+      .from('employees')
+      .update({ manager_id: managerId, manager_source: 'explicit', updated_at: now })
+      .in('id', ids)
+      .select('id')
     if (error) return fail(null, `Setting managers failed (${error.message})`)
     if ((data?.length ?? 0) !== ids.length) return fail(null, 'Setting managers was refused for some people')
   }
