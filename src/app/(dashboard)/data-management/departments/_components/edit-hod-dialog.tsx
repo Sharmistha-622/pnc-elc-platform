@@ -291,8 +291,19 @@ export function EditHodDialog({
   onSaved,
 }: EditHodDialogProps) {
   const [selectedHodId, setSelectedHodId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<HodPreviewState>({ status: 'loading' });
+  /** The last answer, with the team and head it was asked about. */
+  const [answered, setAnswered] = useState<{
+    departmentId: string;
+    headId: string | null;
+    state: HodPreviewState;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Worked out while rendering, not reset by an effect, so that no render
+  // shows one person's preview, or enables Save, beside another's name.
+  const preview: HodPreviewState =
+    answered && answered.departmentId === department?.id && answered.headId === selectedHodId
+      ? answered.state
+      : { status: 'loading' };
 
   useEffect(() => {
     if (open && department) {
@@ -303,22 +314,26 @@ export function EditHodDialog({
   useEffect(() => {
     if (!open || !department) return;
     const controller = new AbortController();
-    setPreview({ status: 'loading' });
+    const asked = { departmentId: department.id, headId: selectedHodId };
 
     fetchHodPreview(department.id, selectedHodId, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
-        if (result.ok) {
-          setPreview({ status: 'ready', data: result.data });
-        } else {
-          setPreview({ status: 'error', message: result.error });
-        }
+        setAnswered({
+          ...asked,
+          state: result.ok
+            ? { status: 'ready', data: result.data }
+            : { status: 'error', message: result.error },
+        });
       })
       .catch(() => {
         // Aborted when the selection changed or the dialog closed.
       });
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      setAnswered(null);
+    };
   }, [open, department, selectedHodId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -339,7 +354,14 @@ export function EditHodDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      // Escape, the overlay and the close button wait for a save, as Cancel
+      // does: a save that finishes later would close whatever is open by then.
+      onOpenChange={(next) => {
+        if (!submitting) onOpenChange(next);
+      }}
+    >
       <DialogContent className="rounded-lg sm:max-w-[460px]">
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <DialogHeader>
