@@ -153,7 +153,12 @@ function headLabel(newHead: HodPreviewData['newHead']): string | null {
   return newHead ? newHead.name ?? 'the head of a team above' : null;
 }
 
-/** The one or two sentences a screen reader hears when the preview changes. */
+/** What naming a head opens to them: shown in the panel and read out. */
+function accessSentence(head: string): string {
+  return `${head} will be able to open their confirmations, appraisals and peer feedback.`;
+}
+
+/** The few sentences a screen reader hears when the preview changes. */
 export function previewAnnouncement(preview: HodPreviewState): string {
   if (preview.status === 'loading') return 'Checking whose reporting line will change...';
   if (preview.status === 'error') return preview.message;
@@ -165,7 +170,7 @@ export function previewAnnouncement(preview: HodPreviewState): string {
   let summary = 'This preview lists no reporting lines to change.';
   if (moving.length > 0) {
     summary = head
-      ? `${people(moving.length)} will report to ${head}.`
+      ? `${people(moving.length)} will report to ${head}. ${accessSentence(head)}`
       : `${people(moving.length)} will have no manager.`;
   }
   if (keeping.length > 0) {
@@ -200,7 +205,7 @@ function PreviewDetails({ data }: { data: HodPreviewData }) {
           <PersonList people={moving} listName="who will move" className="text-foreground" />
           {head ? (
             <p className="text-foreground">
-              {head} will be able to open their confirmations, appraisals and peer feedback.
+              {accessSentence(head)}
             </p>
           ) : null}
         </div>

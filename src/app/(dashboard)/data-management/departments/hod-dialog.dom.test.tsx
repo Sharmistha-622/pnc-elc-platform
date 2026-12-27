@@ -231,7 +231,9 @@ describe('picking and clearing a head', () => {
 
     expect(dialogText()).toContain('takes the head of a team above it: Mira Nair.');
     expect(dialogText()).toContain('Will report to Mira Nair (1)');
-    expect(status().textContent).toBe('1 person will report to Mira Nair.');
+    expect(status().textContent).toBe(
+      '1 person will report to Mira Nair. Mira Nair will be able to open their confirmations, appraisals and peer feedback.'
+    );
   });
 
   it('says people will have no manager when there is no head above', async () => {
@@ -275,7 +277,9 @@ describe('answers that arrive out of order', () => {
 
     expect(dialogText()).toContain('Will report to Bilal Sheikh (1)');
     expect(dialogText()).not.toContain('Dev Mehta');
-    expect(status().textContent).toBe('1 person will report to Bilal Sheikh.');
+    expect(status().textContent).toBe(
+      '1 person will report to Bilal Sheikh. Bilal Sheikh will be able to open their confirmations, appraisals and peer feedback.'
+    );
   });
 
   it('keeps waiting when only the superseded answer has arrived', async () => {
@@ -427,7 +431,9 @@ describe('loading, errors and what is announced', () => {
 
     await answer(forAsha);
     expect(status()).toBe(region);
-    expect(region.textContent).toBe('1 person will report to Asha Kumar.');
+    expect(region.textContent).toBe(
+      '1 person will report to Asha Kumar. Asha Kumar will be able to open their confirmations, appraisals and peer feedback.'
+    );
 
     await pick(user, 'Bilal Sheikh');
     expect(status()).toBe(region);
@@ -498,10 +504,8 @@ describe('from the departments screen', () => {
     render(<DepartmentsClient canEditTeamStructure employees={employees} />);
     await lastCall().respond({ success: true, data: list });
 
-    // The row's menu button has no accessible name to find it by.
     const row = screen.getByRole('row', { name: /Design/ });
-    const buttons = within(row).getAllByRole('button');
-    await user.click(buttons[buttons.length - 1]);
+    await user.click(within(row).getByRole('button', { name: 'Actions for Design' }));
     await user.click(screen.getByRole('menuitem', { name: 'Assign / Edit HOD' }));
 
     expect(lastCall().url).toContain(`headId=${ASHA}`);

@@ -132,7 +132,9 @@ describe('EditHodDialog preview and save behaviour', () => {
       expect(html.startsWith(`<p role="status" class="sr-only">${previewAnnouncement(preview)}</p>`)).toBe(true);
       expect(html).not.toContain('role="alert"');
     }
-    expect(previewAnnouncement(states[1])).toBe('3 people will report to Asha Kumar.');
+    expect(previewAnnouncement(states[1])).toBe(
+      '3 people will report to Asha Kumar. Asha Kumar will be able to open their confirmations, appraisals and peer feedback.'
+    );
     expect(
       previewAnnouncement({ status: 'ready', data: data({ clearing: true, newHead: null, moving: people(1) }) })
     ).toBe('1 person will have no manager.');
