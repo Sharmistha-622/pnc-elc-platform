@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
   mockGuard,
+  mockGuardResource,
   mockGetCurrentEmployee,
   mockCreateServerSupabaseClient,
   mockProfileUpdated,
   mockRevalidatePath,
 } = vi.hoisted(() => ({
   mockGuard: vi.fn(),
+  mockGuardResource: vi.fn(),
   mockGetCurrentEmployee: vi.fn(),
   mockCreateServerSupabaseClient: vi.fn(),
   mockProfileUpdated: vi.fn(),
@@ -20,7 +22,7 @@ vi.mock('next/cache', () => ({
 
 vi.mock('@/lib/rbac/guard', () => ({
   guard: mockGuard,
-  guardResource: vi.fn(),
+  guardResource: mockGuardResource,
 }))
 
 vi.mock('@/lib/forms/currentEmployee', () => ({
@@ -37,7 +39,7 @@ vi.mock('@/lib/audit/events', () => ({
   },
 }))
 
-import { updateMyContactDetails } from './profileActions'
+import { updateMyContactDetails, updateReportingManager } from './profileActions'
 
 describe('updateMyContactDetails', () => {
   const existingRow = {
@@ -205,5 +207,31 @@ describe('updateMyContactDetails', () => {
     })
     expect(upsertSpy).not.toHaveBeenCalled()
     expect(mockProfileUpdated).not.toHaveBeenCalled()
+  })
+})
+
+describe('updateReportingManager', () => {
+  const update = vi.fn()
+  const eq = vi.fn()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGuardResource.mockResolvedValue({
+      ok: true,
+      caller: { userId: 'user-pnc', role: 'pnc_admin', originalRole: 'pnc_admin' },
+    })
+    eq.mockResolvedValue({ error: null })
+    update.mockReturnValue({ eq })
+    mockCreateServerSupabaseClient.mockResolvedValue({ from: vi.fn(() => ({ update })) })
+  })
+
+  // A line left marked as the department head's would be overwritten by the
+  // next change of head.
+  it.each([['emp-manager-222'], [null]])('marks the line as set directly (%s)', async (managerId) => {
+    const res = await updateReportingManager('emp-member-333', managerId)
+
+    expect(res).toEqual({ success: true })
+    expect(update).toHaveBeenCalledWith({ manager_id: managerId, manager_source: 'explicit' })
+    expect(eq).toHaveBeenCalledWith('id', 'emp-member-333')
   })
 })
