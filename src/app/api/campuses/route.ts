@@ -4,7 +4,13 @@ import {
   getCampuses,
   createCampus,
   updateCampus,
+  pickCampusUpdates,
 } from '@/lib/campuses/service';
+import type { CampusStatus } from '@/lib/campuses/types';
+
+function isCampusStatus(value: unknown): value is CampusStatus {
+  return value === 'active' || value === 'closed';
+}
 
 function routeFailure(context: string, error: unknown, fallback: string) {
   const code =
@@ -34,16 +40,33 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    if (!body.name || !body.name.trim()) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid request body' },
+        { status: 400 }
+      );
+    }
+    if (typeof body.name !== 'string' || !body.name.trim()) {
       return NextResponse.json(
         { success: false, error: 'Campus name is required' },
         { status: 400 }
       );
     }
 
+    let status: CampusStatus = 'active';
+    if (body.status !== undefined) {
+      if (!isCampusStatus(body.status)) {
+        return NextResponse.json(
+          { success: false, error: 'Campus status must be active or closed' },
+          { status: 400 }
+        );
+      }
+      status = body.status;
+    }
+
     const newCampus = await createCampus({
       name: body.name.trim(),
-      status: body.status || 'active',
+      status,
     });
 
     return NextResponse.json({ success: true, data: newCampus }, { status: 201 });
@@ -58,13 +81,51 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { id, ...updates } = body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid request body' },
+        { status: 400 }
+      );
+    }
 
+    const id = typeof body.id === 'string' ? body.id.trim() : '';
     if (!id) {
       return NextResponse.json(
         { success: false, error: 'Campus ID is required' },
         { status: 400 }
       );
+    }
+
+    if (body.action === 'toggle_archive') {
+      const status: CampusStatus = body.is_archived ? 'closed' : 'active';
+      const updated = await updateCampus(id, { status });
+      return NextResponse.json({ success: true, data: updated });
+    }
+
+    const updates = pickCampusUpdates(body as Record<string, unknown>);
+
+    if ('name' in updates) {
+      const name = typeof updates.name === 'string' ? updates.name.trim() : '';
+      if (!name) {
+        return NextResponse.json(
+          { success: false, error: 'Campus name is required' },
+          { status: 400 }
+        );
+      }
+      updates.name = name;
+    }
+
+    if ('status' in updates) {
+      if (!isCampusStatus(updates.status)) {
+        return NextResponse.json(
+          { success: false, error: 'Campus status must be active or closed' },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return NextResponse.json({ success: false, error: 'Nothing to update' }, { status: 400 });
     }
 
     const updated = await updateCampus(id, updates);

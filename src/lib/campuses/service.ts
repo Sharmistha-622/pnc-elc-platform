@@ -60,6 +60,17 @@ export async function createCampus(input: CreateCampusInput): Promise<Campus> {
   return newCampus;
 }
 
+/** Fields a caller may change. Anything else in a request body is dropped. */
+const UPDATABLE_FIELDS = ['name', 'status'] as const;
+
+export function pickCampusUpdates(body: Record<string, unknown>): UpdateCampusInput {
+  const updates: Record<string, unknown> = {};
+  for (const field of UPDATABLE_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(body, field)) updates[field] = body[field];
+  }
+  return updates as UpdateCampusInput;
+}
+
 export async function updateCampus(id: string, updates: UpdateCampusInput): Promise<Campus | null> {
   try {
     const supabase = await createServerSupabaseClient();
