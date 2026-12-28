@@ -566,6 +566,97 @@ end $$;
 reset role;
 do $$ begin perform set_config('request.jwt.claims', '', false); end $$;
 
+-- Direct updates to `employees.manager_id` are restricted to Super Admin and
+-- PnC Admin (`employees_manager_id_roles`). PnC Ops and Fin Admin keep
+-- ordinary directory and exit updates on `employees`, while internal and
+-- service contexts remain exempt.
+do $$
+declare
+  probe record;
+  target uuid := '00000000-0000-0000-0000-00000000000b';
+  orig_mgr uuid := '00000000-0000-0000-0000-00000000000a';
+  new_mgr uuid := '00000000-0000-0000-0000-00000000000c';
+  refused boolean;
+  raised_42501 boolean;
+  ordinary_ok boolean;
+begin
+  for probe in
+    select * from (values
+      ('pnc_ops',      'ops@navgurukul.org', false, true,  true),
+      ('fin_admin',    'fa@navgurukul.org',  false, true,  true),
+      ('employee (R)', 'r@navgurukul.org',   false, false, false),
+      ('pnc_admin',    'pa@navgurukul.org',  true,  false, true),
+      ('super_admin',  'sa@navgurukul.org',  true,  false, true)
+    ) as t(persona, email, may_mgr, expect_42501, may_ordinary)
+  loop
+    perform set_config('request.jwt.claims', pg_temp.claims(probe.email), false);
+    execute 'set role authenticated';
+    refused := false;
+    raised_42501 := false;
+    begin
+      update public.employees set manager_id = new_mgr where id = target;
+      if not found then refused := true; end if;
+    exception when insufficient_privilege then
+      refused := true;
+      raised_42501 := true;
+    end;
+
+    ordinary_ok := false;
+    if probe.may_ordinary then
+      begin
+        update public.employees set designation = 'Probe Role' where id = target;
+        if found then ordinary_ok := true; end if;
+      exception when insufficient_privilege then
+        ordinary_ok := false;
+      end;
+    end if;
+    execute 'reset role';
+
+    if probe.may_mgr and (refused or (select manager_id from public.employees where id = target) is distinct from new_mgr) then
+      insert into pg_temp.failures values (probe.persona, 'employees.manager_id', 'may update reporting line', 0);
+    elsif not probe.may_mgr and (not refused or (select manager_id from public.employees where id = target) is distinct from orig_mgr) then
+      insert into pg_temp.failures values (probe.persona, 'employees.manager_id', 'refused', 1);
+    elsif probe.expect_42501 and not raised_42501 then
+      insert into pg_temp.failures values (probe.persona, 'employees.manager_id', 'refused with 42501', 0);
+    end if;
+
+    if probe.may_ordinary and not ordinary_ok then
+      insert into pg_temp.failures values (probe.persona, 'employees.designation', 'may update ordinary column', 0);
+    end if;
+
+    update public.employees set manager_id = orig_mgr, designation = null where id = target;
+  end loop;
+
+  -- Service-role and internal database contexts remain allowed.
+  perform set_config('request.jwt.claims', '', false);
+  execute 'set role service_role';
+  refused := false;
+  begin
+    update public.employees set manager_id = new_mgr where id = target;
+    if not found then refused := true; end if;
+  exception when insufficient_privilege then
+    refused := true;
+  end;
+  execute 'reset role';
+  if refused or (select manager_id from public.employees where id = target) is distinct from new_mgr then
+    insert into pg_temp.failures values ('service_role', 'employees.manager_id', 'may update reporting line', 0);
+  end if;
+
+  -- Internal database context (owner/migration role) restores the original manager.
+  refused := false;
+  begin
+    update public.employees set manager_id = orig_mgr where id = target;
+    if not found then refused := true; end if;
+  exception when insufficient_privilege then
+    refused := true;
+  end;
+  if refused or (select manager_id from public.employees where id = target) is distinct from orig_mgr then
+    insert into pg_temp.failures values ('(internal)', 'employees.manager_id', 'may update reporting line', 0);
+  end if;
+end $$;
+reset role;
+do $$ begin perform set_config('request.jwt.claims', '', false); end $$;
+
 -- OAuth 2.1 client tokens (#258): even when the token belongs to Super Admin,
 -- carrying `client_id` restricts the session to reading the directory,
 -- departments and seniority levels, and consuming its own MCP rate limit.
