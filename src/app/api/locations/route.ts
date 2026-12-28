@@ -4,10 +4,17 @@ import { getLocations, getStates, createLocation, updateLocation, LocationError 
 import { parseLocationFields } from '@/lib/locations/input';
 import { LOCATION_TYPES, type LocationType } from '@/lib/locations/types';
 
-function failure(error: unknown, fallback: string) {
-  const status = error instanceof LocationError ? error.status : 500;
-  const message = error instanceof Error ? error.message : fallback;
-  return NextResponse.json({ success: false, error: message || fallback }, { status });
+function failure(context: string, error: unknown, fallback: string) {
+  if (error instanceof LocationError) {
+    return NextResponse.json({ success: false, error: error.message || fallback }, { status: error.status });
+  }
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : null;
+  const detail = error instanceof Error ? error.message : null;
+  console.error(`${context} failed`, { code, detail });
+  return NextResponse.json({ success: false, error: fallback }, { status: 500 });
 }
 
 // Reading is open to staff (the database's "staff read" policy decides);
@@ -24,7 +31,7 @@ export async function GET(req: NextRequest) {
     ]);
     return NextResponse.json({ success: true, data: locations, ...(states ? { states } : {}) });
   } catch (error) {
-    return failure(error, 'Failed to fetch locations');
+    return failure('locations GET', error, 'Failed to fetch locations');
   }
 }
 
@@ -43,7 +50,7 @@ export async function POST(req: NextRequest) {
     const created = await createLocation({ ...parsed.value, name: parsed.value.name! });
     return NextResponse.json({ success: true, data: created }, { status: 201 });
   } catch (error) {
-    return failure(error, 'Failed to create location');
+    return failure('locations POST', error, 'Failed to create location');
   }
 }
 
@@ -65,6 +72,6 @@ export async function PATCH(req: NextRequest) {
     const updated = await updateLocation(id, parsed.value);
     return NextResponse.json({ success: true, data: updated });
   } catch (error) {
-    return failure(error, 'Failed to update location');
+    return failure('locations PATCH', error, 'Failed to update location');
   }
 }

@@ -7,6 +7,7 @@ import {
   toggleArchiveDepartment,
   pickDepartmentUpdates,
   headRefusal,
+  DepartmentError,
 } from '@/lib/departments/service';
 import { MOVE_REFUSALS, validateTeamParent, type TeamRecord } from '@/lib/org/teamTree';
 
@@ -66,17 +67,27 @@ async function headColumns(headId: unknown) {
   };
 }
 
+function routeFailure(context: string, error: unknown, fallback: string) {
+  if (error instanceof DepartmentError) {
+    return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+  }
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : null;
+  const detail = error instanceof Error ? error.message : null;
+  console.error(`${context} failed`, { code, detail });
+  return NextResponse.json({ success: false, error: fallback }, { status: 500 });
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const includeArchived = searchParams.get('includeArchived') !== 'false';
     const departments = await getDepartments(includeArchived);
     return NextResponse.json({ success: true, data: departments });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch departments' },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return routeFailure('departments GET', error, 'Failed to fetch departments');
   }
 }
 
@@ -120,11 +131,8 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ success: true, data: newDepartment }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to create department' },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return routeFailure('departments POST', error, 'Failed to create department');
   }
 }
 
@@ -182,10 +190,7 @@ export async function PATCH(req: NextRequest) {
 
     const updated = await updateDepartment(id, updates);
     return NextResponse.json({ success: true, data: updated });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update department' },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return routeFailure('departments PATCH', error, 'Failed to update department');
   }
 }

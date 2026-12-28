@@ -3,6 +3,7 @@
 // as the anonymous role — which the database no longer serves.
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { isUuid } from '@/lib/offboarding/records';
+import { MOVE_REFUSALS } from '@/lib/org/teamTree';
 import {
   attachDepartmentHeadcounts,
   totalDepartmentHeadcount,
@@ -193,22 +194,47 @@ export async function getDepartments(includeArchived: boolean = true): Promise<D
     : memoryDepartments.filter((d) => !d.is_archived);
 }
 
-/**
- * Why a write to `departments` was refused, in words the person editing can
- * act on. Anything unrecognised keeps its own message, so a new database rule
- * is never swallowed.
- *
- * `23505` is the unique index on `name`; `23514` is the check violation the
- * tree trigger raises for a cycle or a fifth level, and the one
- * `departments_parent_roles` raises for a role that may not nest teams.
- */
-function writeRefusal(error: { code?: string; message?: string }, name?: string): string {
-  if (error.code === '23505') {
-    return name ? `A team called "${name}" already exists.` : 'A team with that name already exists.';
+export class DepartmentError extends Error {
+  constructor(message: string, readonly status: number = 500) {
+    super(message);
+    this.name = 'DepartmentError';
   }
-  if (error.code === '23514' && error.message) return error.message;
-  if (error.code === '42501') return 'You do not have access to do that.';
-  return error.message || 'The team could not be saved.';
+}
+
+const TEAM_PARENT_ROLE_REFUSAL = 'Only Super Admin and PnC Admin can nest one team inside another.';
+const SAFE_TREE_CHECK_REFUSALS = new Set<string>([
+  MOVE_REFUSALS.self,
+  MOVE_REFUSALS.cycle,
+  MOVE_REFUSALS.too_deep,
+]);
+
+/**
+ * Maps a database write error to a safe, user-actionable `DepartmentError`.
+ *
+ * Known Postgres codes (`23505`, `23514` trigger messages, `42501`) keep clear
+ * user-facing sentences; unrecognised codes and raw constraint messages are
+ * logged server-side and replaced with a generic refusal.
+ */
+function writeRefusal(error: { code?: string; message?: string }, name?: string): DepartmentError {
+  if (error.code === '23505') {
+    const message = name
+      ? `A team called "${name}" already exists.`
+      : 'A team with that name already exists.';
+    return new DepartmentError(message, 409);
+  }
+  if (error.code === '23514') {
+    if (error.message === TEAM_PARENT_ROLE_REFUSAL) {
+      return new DepartmentError(TEAM_PARENT_ROLE_REFUSAL, 403);
+    }
+    if (error.message && SAFE_TREE_CHECK_REFUSALS.has(error.message)) {
+      return new DepartmentError(error.message, 400);
+    }
+    return new DepartmentError('The team details are not valid.', 400);
+  }
+  if (error.code === '42501') {
+    return new DepartmentError('You do not have access to do that.', 403);
+  }
+  return new DepartmentError('The team could not be saved.', 500);
 }
 
 /**
@@ -235,8 +261,12 @@ export async function createDepartment(input: CreateDepartmentInput): Promise<De
     .single();
 
   if (error || !data) {
-    console.error('department create failed', { code: (error as { code?: string } | null)?.code ?? null });
-    throw new Error(writeRefusal(error ?? {}, input.name.trim()));
+    const err = (error ?? {}) as { code?: string; message?: string };
+    console.error('department create failed', {
+      code: err.code ?? null,
+      detail: err.message ?? null,
+    });
+    throw writeRefusal(err, input.name.trim());
   }
 
   const created: Department = {
@@ -292,8 +322,11 @@ export async function headRefusal(
     .maybeSingle();
 
   if (error) {
-    console.error('department head lookup failed', { code: error.code ?? null });
-    throw new Error('The head of department could not be checked.');
+    console.error('department head lookup failed', {
+      code: error.code ?? null,
+      detail: error.message ?? null,
+    });
+    throw new DepartmentError('The head of department could not be checked.', 500);
   }
   if (!data) return { error: 'The head of department must be an active employee.' };
   return { employee: data as { id: string; name: string } };
@@ -312,8 +345,12 @@ export async function updateDepartment(
     .single();
 
   if (error || !data) {
-    console.error('department update failed', { code: (error as { code?: string } | null)?.code ?? null });
-    throw new Error(writeRefusal(error ?? {}, typeof updates.name === 'string' ? updates.name : undefined));
+    const err = (error ?? {}) as { code?: string; message?: string };
+    console.error('department update failed', {
+      code: err.code ?? null,
+      detail: err.message ?? null,
+    });
+    throw writeRefusal(err, typeof updates.name === 'string' ? updates.name : undefined);
   }
 
   const existing = memoryDepartments.find((d) => d.id === id);
