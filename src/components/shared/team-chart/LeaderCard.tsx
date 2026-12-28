@@ -8,6 +8,7 @@ import type { TeamChartLeader } from '@/lib/org/teamChartTypes'
 import { initialsOf } from '@/lib/org/teamTree'
 import { cn } from '@/lib/utils'
 
+import { HeadBadge } from './HeadBadge'
 import { chartItemId, useTeamChart } from './TeamChartContext'
 
 interface LeaderCardProps {
@@ -23,7 +24,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  */
 export const LeaderCard = ({ leader, className }: LeaderCardProps) => {
   const { canOpenProfiles, matchedPeople, activeMatch } = useTeamChart()
-  const { person, teamName, directReports } = leader
+  const { person, teamName, directReports, isHead } = leader
   const itemId = chartItemId('person', person.id)
   const isMatch = matchedPeople.has(person.id)
   const isActive = activeMatch === itemId
@@ -48,9 +49,12 @@ export const LeaderCard = ({ leader, className }: LeaderCardProps) => {
         </AvatarFallback>
       </Avatar>
       <div className="min-w-0">
-        <p className="truncate text-lg font-semibold text-foreground" title={person.name}>
-          {person.name}
-        </p>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <p className="truncate text-lg font-semibold text-foreground" title={person.name}>
+            {person.name}
+          </p>
+          {isHead && teamName ? <HeadBadge teamName={teamName} /> : null}
+        </div>
         <p className="truncate text-sm text-slate-600 dark:text-slate-400" title={line2}>
           {line2}
         </p>

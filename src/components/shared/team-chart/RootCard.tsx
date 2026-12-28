@@ -6,6 +6,8 @@ import type { TeamChartRoot } from '@/lib/org/teamChartTypes'
 import { initialsOf } from '@/lib/org/teamTree'
 import { cn } from '@/lib/utils'
 
+import { HeadBadge } from './HeadBadge'
+
 interface RootCardProps {
   root: TeamChartRoot
   /** Top-level teams on the chart. */
@@ -37,9 +39,12 @@ export const RootCard = ({ root, teamCount, peopleCount, className }: RootCardPr
         </AvatarFallback>
       </Avatar>
       <div className="min-w-0">
-        <p className="truncate text-lg font-semibold text-foreground" title={name}>
-          {name}
-        </p>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <p className="truncate text-lg font-semibold text-foreground" title={name}>
+            {name}
+          </p>
+          {isPerson && root.isHead && root.teamName ? <HeadBadge teamName={root.teamName} /> : null}
+        </div>
         <p className="truncate text-sm text-slate-600 dark:text-slate-400" title={line2}>
           {line2}
         </p>

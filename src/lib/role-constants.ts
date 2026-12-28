@@ -366,6 +366,8 @@ const ROUTE_FEATURE: [string, Feature][] = [
   // Reading them is open to staff; their POST and PATCH handlers check
   // `masterData` themselves, since a prefix cannot tell methods apart.
   ["/api/departments", "self"],
+  // Who a head of department would claim: read with the right to set one.
+  ["/api/departments/hod-preview", "teamStructure"],
   ["/api/campuses", "self"],
   ["/api/locations", "self"],
   ["/api/employment-types", "self"],

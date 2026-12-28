@@ -135,7 +135,9 @@ export function AddUserDialog({
               Add New User
             </DialogTitle>
             <DialogDescription className="text-muted-foreground text-xs">
-              Create a new user profile with role and functional team allocation.
+              {mayPickTeam
+                ? "Create a new user profile with role and functional team allocation."
+                : "Create a new user profile with a role."}
             </DialogDescription>
           </DialogHeader>
 
@@ -200,31 +202,33 @@ export function AddUserDialog({
             </div>
 
             {/* Team Select */}
-            <div className="space-y-1">
-              <label htmlFor="new-team-select" className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-                <Users className="h-3 w-3 text-muted-foreground" />
-                Assign Team
-              </label>
-              <Select
-                value={team}
-                onValueChange={(val: string) => setTeam(val)}
-                disabled={isSubmitting || !mayPickTeam}
-              >
-                <SelectTrigger id="new-team-select" className="w-full h-8 rounded-lg text-xs">
-                  <SelectValue placeholder="Select team / department" />
-                </SelectTrigger>
-                <SelectContent className="rounded-lg">
-                  <SelectItem value="None" className="rounded-lg text-xs">No Team / Department</SelectItem>
-                  {deptList
-                    .filter((d) => !d.is_archived && d.name?.trim())
-                    .map((d) => (
-                      <SelectItem key={d.id || d.name} value={d.name.trim()} className="rounded-lg text-xs">
-                        {d.name.trim()}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {mayPickTeam && (
+              <div className="space-y-1">
+                <label htmlFor="new-team-select" className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+                  <Users className="h-3 w-3 text-muted-foreground" />
+                  Assign Team
+                </label>
+                <Select
+                  value={team}
+                  onValueChange={(val: string) => setTeam(val)}
+                  disabled={isSubmitting}
+                >
+                  <SelectTrigger id="new-team-select" className="w-full h-8 rounded-lg text-xs">
+                    <SelectValue placeholder="Select team / department" />
+                  </SelectTrigger>
+                  <SelectContent className="rounded-lg">
+                    <SelectItem value="None" className="rounded-lg text-xs">No Team / Department</SelectItem>
+                    {deptList
+                      .filter((d) => !d.is_archived && d.name?.trim())
+                      .map((d) => (
+                        <SelectItem key={d.id || d.name} value={d.name.trim()} className="rounded-lg text-xs">
+                          {d.name.trim()}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
 
           <DialogFooter className="mt-3 gap-2 sm:gap-0">

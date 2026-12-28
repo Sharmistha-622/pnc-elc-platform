@@ -1372,7 +1372,6 @@ async function linkEmployeeRecord(
     joining_date: record.joining_date,
     team: record.team_name ?? record.department ?? null,
     team_id: record.team_id ?? null,
-    manager_id: record.manager_id ?? null,
     status: 'active',
     // Mandatory on every employee (the database refuses a new one without it).
     // Yes when either PnC (on the record) or the candidate (in their personal
@@ -1386,8 +1385,15 @@ async function linkEmployeeRecord(
   // chart shows it under the person's name. `employees.designation` arrives
   // with migration 202611111500_team_tree: on a database that does not have
   // it yet, the record is written without it rather than failing the hire.
+  // A manager named on the record was chosen by somebody, so a change of
+  // department head leaves it alone. When the record names none, neither
+  // column is sent: an existing person keeps the line they have.
+  const managerFields: { manager_id?: string; manager_source?: string } = record.manager_id
+    ? { manager_id: record.manager_id, manager_source: 'explicit' }
+    : {};
   const payload = {
     ...payloadWithoutDesignation,
+    ...managerFields,
     designation: data.employmentDetails?.designation?.trim() || record.designation?.trim() || null,
   };
   const isMissingDesignation = (error: { code?: string } | null) =>
@@ -1396,13 +1402,13 @@ async function linkEmployeeRecord(
   if (employeeId) {
     let { error } = await db.from('employees').update(payload).eq('id', employeeId);
     if (isMissingDesignation(error)) {
-      ({ error } = await db.from('employees').update(payloadWithoutDesignation).eq('id', employeeId));
+      ({ error } = await db.from('employees').update({ ...payloadWithoutDesignation, ...managerFields }).eq('id', employeeId));
     }
     assertOk(error, 'Failed to update the employee record');
   } else {
     let { data: created, error } = await db.from('employees').insert(payload).select('id').single();
     if (isMissingDesignation(error)) {
-      ({ data: created, error } = await db.from('employees').insert(payloadWithoutDesignation).select('id').single());
+      ({ data: created, error } = await db.from('employees').insert({ ...payloadWithoutDesignation, ...managerFields }).select('id').single());
     }
     assertOk(error, 'Failed to create the employee record');
     employeeId = (created as { id: string }).id;

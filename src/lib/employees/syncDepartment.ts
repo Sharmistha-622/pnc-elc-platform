@@ -37,6 +37,10 @@ function exactPattern(email: string): string {
  * nulls the legacy `team_id` column so `departmentOf()` does not fall back to
  * a stale `teams` join.
  *
+ * A caller that passes neither `department` nor `departmentId` leaves both
+ * columns untouched: a save that only changes the designation does not move
+ * the person, and so does not move their reporting line either.
+ *
  * The records are found first, by exact email (ignoring case) or by id, and
  * then updated by id: an email is never read as a pattern or as filter syntax.
  *
@@ -47,7 +51,8 @@ export async function syncEmployeeDepartment(
   target: {
     email: string
     employeeId?: string | null
-    department: string | null
+    /** Omit to leave the person in the department they are in. */
+    department?: string | null
     departmentId?: string | null
     /**
      * Anything else to set on the same record in the same write: the
@@ -61,9 +66,11 @@ export async function syncEmployeeDepartment(
   const department = target.department && target.department !== 'None' ? target.department.trim() : null
 
   try {
-    let resolvedDepartmentId: string | null
+    let resolvedDepartmentId: string | null | undefined
     if (target.departmentId !== undefined) {
       resolvedDepartmentId = target.departmentId
+    } else if (target.department === undefined) {
+      resolvedDepartmentId = undefined
     } else if (department) {
       const { data: deptRows, error: deptError } = await admin.from('departments').select('id, name')
       if (deptError) {
@@ -89,9 +96,10 @@ export async function syncEmployeeDepartment(
     const { error } = await admin
       .from('employees')
       .update({
-        team: department,
-        department_id: resolvedDepartmentId,
-        ...(department === null ? { team_id: null } : {}),
+        ...(target.department === undefined
+          ? {}
+          : { team: department, ...(department === null ? { team_id: null } : {}) }),
+        ...(resolvedDepartmentId === undefined ? {} : { department_id: resolvedDepartmentId }),
         ...(target.fields ?? {}),
         updated_at: new Date().toISOString(),
       })

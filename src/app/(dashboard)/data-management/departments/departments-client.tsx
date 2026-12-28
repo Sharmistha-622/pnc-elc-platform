@@ -68,6 +68,7 @@ import { totalDepartmentHeadcount } from '@/lib/departments/headcount';
 import { MAX_TEAM_DEPTH, teamSelectOptions, type TeamRecord } from '@/lib/org/teamTree';
 import { NO_TEAM_VALUE, TeamTreeSelect } from '@/components/shared/team-tree-select';
 import { EmployeePicker, type PickableEmployee } from '@/components/shared/employee-picker';
+import { EditHodDialog } from './_components/edit-hod-dialog';
 
 interface DepartmentsClientProps {
   /** `teamStructure`: may nest one team inside another and assign HODs. Drawing only — every write is checked again on the server. */
@@ -96,7 +97,6 @@ export function DepartmentsClient({ canEditTeamStructure, employees }: Departmen
   const [newDeptDesc, setNewDeptDesc] = useState('');
   const [newDeptHodId, setNewDeptHodId] = useState<string | null>(null);
 
-  const [selectedHodId, setSelectedHodId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   /** Teams the viewer has folded shut. Ids, so a reload keeps the shape. */
@@ -160,6 +160,11 @@ export function DepartmentsClient({ canEditTeamStructure, employees }: Departmen
 
   const isSearching = searchQuery.trim().length > 0 || statusFilter !== 'all';
 
+  const employeeNameById = useMemo(
+    () => new Map(employees.map((e) => [e.id, e.name])),
+    [employees]
+  );
+
   /** Does this department, on its own, pass the search box and status filter? */
   const matchesFilters = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase();
@@ -167,13 +172,17 @@ export function DepartmentsClient({ canEditTeamStructure, employees }: Departmen
       if (statusFilter === 'active' && dept.is_archived) return false;
       if (statusFilter === 'archived' && !dept.is_archived) return false;
       if (!needle) return true;
+      const resolvedHead = dept.head_of_department_id
+        ? employeeNameById.get(dept.head_of_department_id)
+        : null;
       return (
         dept.name.toLowerCase().includes(needle) ||
         Boolean(dept.description?.toLowerCase().includes(needle)) ||
+        Boolean(resolvedHead?.toLowerCase().includes(needle)) ||
         Boolean(dept.head_of_department_name?.toLowerCase().includes(needle))
       );
     };
-  }, [searchQuery, statusFilter]);
+  }, [searchQuery, statusFilter, employeeNameById]);
 
   /** Ids kept by the filters, plus every ancestor of a kept id. */
   const keptIds = useMemo(() => {
@@ -229,10 +238,6 @@ export function DepartmentsClient({ canEditTeamStructure, employees }: Departmen
   const activeCount = departments.filter((d) => !d.is_archived).length;
   const archivedCount = departments.filter((d) => d.is_archived).length;
   const totalHeadcount = useMemo(() => totalDepartmentHeadcount(departments), [departments]);
-  const employeeNameById = useMemo(
-    () => new Map(employees.map((e) => [e.id, e.name])),
-    [employees]
-  );
 
   /** Opens the create dialog with the parent pre-chosen, from a row's + button. */
   const openAddUnder = (parent: Department) => {
@@ -326,37 +331,6 @@ export function DepartmentsClient({ canEditTeamStructure, employees }: Departmen
       }
     } catch (err) {
       toast.error('Error modifying department');
-    }
-  };
-
-  const handleSaveHod = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedDept) return;
-
-    try {
-      setSubmitting(true);
-      const res = await fetch('/api/departments', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: selectedDept.id,
-          head_of_department_id: selectedHodId,
-        }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        toast.success(`Updated Head of Department for ${selectedDept.name}`);
-        setIsEditHodOpen(false);
-        setSelectedDept(null);
-        setSelectedHodId(null);
-        fetchDepartments();
-      } else {
-        toast.error(json.error || 'Failed to update HOD');
-      }
-    } catch (err) {
-      toast.error('Error updating HOD');
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -715,7 +689,16 @@ export function DepartmentsClient({ canEditTeamStructure, employees }: Departmen
                                     : 'text-amber-600 dark:text-amber-400'
                                 }`}
                               />
-                              <span>{resolvedName}</span>
+                              {isLinked && dept.head_of_department_id ? (
+                                <Link
+                                  href={`/employees/${dept.head_of_department_id}/profile`}
+                                  className="hover:underline"
+                                >
+                                  {resolvedName}
+                                </Link>
+                              ) : (
+                                <span>{resolvedName}</span>
+                              )}
                               {!isLinked ? (
                                 <Badge
                                   variant="outline"
@@ -759,7 +742,12 @@ export function DepartmentsClient({ canEditTeamStructure, employees }: Departmen
                       <TableCell className="text-right">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 rounded-lg"
+                              aria-label={`Actions for ${dept.name}`}
+                            >
                               <MoreVertical className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -771,7 +759,6 @@ export function DepartmentsClient({ canEditTeamStructure, employees }: Departmen
                                   className="rounded-lg gap-2 cursor-pointer"
                                   onClick={() => {
                                     setSelectedDept(dept);
-                                    setSelectedHodId(dept.head_of_department_id ?? null);
                                     setIsEditHodOpen(true);
                                   }}
                                 >
@@ -822,59 +809,16 @@ export function DepartmentsClient({ canEditTeamStructure, employees }: Departmen
         </div>
 
       {/* Edit HOD Dialog */}
-      <Dialog open={isEditHodOpen} onOpenChange={setIsEditHodOpen}>
-        <DialogContent className="rounded-lg sm:max-w-[440px]">
-          <form onSubmit={handleSaveHod}>
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-base font-bold">
-                <UserCheck className="h-5 w-5 text-indigo-700 dark:text-indigo-300" />
-                Assign Head of Department
-              </DialogTitle>
-              <DialogDescription className="text-xs">
-                Set or update the designated leader for <strong>{selectedDept?.name}</strong>.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="py-4 space-y-2">
-              <Label htmlFor="hodPicker" className="text-xs font-semibold">
-                Head of Department
-              </Label>
-              <EmployeePicker
-                id="hodPicker"
-                employees={employees}
-                value={selectedHodId}
-                onValueChange={setSelectedHodId}
-                placeholder="Search active employees by name or email..."
-              />
-              {selectedDept &&
-              !selectedDept.head_of_department_id &&
-              selectedDept.head_of_department_name ? (
-                <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                  Currently stored as unlinked text (&ldquo;{selectedDept.head_of_department_name}
-                  &rdquo;). Pick an active employee above to link, or save empty to clear.
-                </p>
-              ) : (
-                <p className="text-[11px] text-muted-foreground">
-                  Clear the selection and save to leave this department unassigned.
-                </p>
-              )}
-            </div>
-            <DialogFooter className="gap-2 sm:gap-0">
-              <Button
-                type="button"
-                variant="outline"
-                className="rounded-lg"
-                onClick={() => setIsEditHodOpen(false)}
-                disabled={submitting}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white" disabled={submitting}>
-                {submitting ? 'Saving...' : 'Save Assignment'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <EditHodDialog
+        open={isEditHodOpen}
+        onOpenChange={(open) => {
+          setIsEditHodOpen(open);
+          if (!open) setSelectedDept(null);
+        }}
+        department={selectedDept}
+        employees={employees}
+        onSaved={fetchDepartments}
+      />
     </div>
   );
 }

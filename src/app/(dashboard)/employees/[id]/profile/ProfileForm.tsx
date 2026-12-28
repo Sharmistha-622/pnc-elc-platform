@@ -15,6 +15,7 @@ import {
   Building,
   Briefcase,
   Sparkles,
+  UserCheck,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -39,6 +40,8 @@ import {
 } from '@/components/ui/select';
 import { createOrUpdateProfile } from '@/lib/profiles/createOrUpdateProfile';
 import { EmployeeDetail } from '@/lib/profiles/getProfileData';
+import { reportingLineNote } from '@/lib/profiles/reportingLine';
+import { tone } from '@/lib/ui/tone';
 import {
   calculateTenure,
   formatEmploymentType,
@@ -196,6 +199,15 @@ export function ProfileForm({
                     {employee.team}
                   </Badge>
                 )}
+                {employee.headsDepartment && (
+                  <Badge
+                    variant="outline"
+                    className={`text-xs font-semibold rounded-lg px-2 py-0.5 ${tone('accent', 'soft')}`}
+                    title={`Heads ${employee.headsDepartment}`}
+                  >
+                    Head of Department
+                  </Badge>
+                )}
                 <span
                   className={`inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-semibold capitalize ${
                     employee.status?.toLowerCase() === 'confirmed'
@@ -221,6 +233,15 @@ export function ProfileForm({
                   <Clock className="size-3.5 text-indigo-600 dark:text-indigo-400" />
                   <span>Tenure: {tenureDisplay}</span>
                 </span>
+                {employee.reportsTo && (
+                  <span
+                    className="flex items-center gap-1.5"
+                    title={reportingLineNote(employee.reportsTo)}
+                  >
+                    <UserCheck className="size-3.5 text-muted-foreground" />
+                    <span>Reports to {employee.reportsTo.name}</span>
+                  </span>
+                )}
               </div>
             </div>
           </div>

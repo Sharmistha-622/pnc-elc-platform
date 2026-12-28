@@ -420,7 +420,9 @@ export async function updateReportingManager(employeeId: string, managerId: stri
 
   const { error } = await supabase
     .from('employees')
-    .update({ manager_id: managerId })
+    // `explicit`: somebody chose this line, so a change of department head
+    // leaves it alone.
+    .update({ manager_id: managerId, manager_source: 'explicit' })
     .eq('id', employeeId)
 
   if (error) {

@@ -565,12 +565,14 @@ export function canGrantRole(
 /**
  * Whether `actor` may set a person's department on the users screen.
  *
- * A department is a `general` write. Fin Admin reaches the screen to grant the
- * Finance roles and holds `general: view`, so it sets roles only. Platform
- * Admin, also `general: view`, has always set departments there and still does.
+ * A department is a `general` write. It also decides who the person reports
+ * to, because a department's head manages everyone in it, and with that who
+ * reads their reviews. Fin Admin and Platform Admin reach the screen to grant
+ * their own roles and hold `general: view`, so they set roles only.
  */
 export function canSetDepartment(actor: RoleCode | null): boolean {
-  return actor === 'platform_admin' || (actor !== null && canWrite(actor, 'general'))
+  // Org-wide only: Employee also has general `edit`, over their own record.
+  return actor !== null && canWrite(actor, 'general') && accessFor(actor, 'general').scope === 'all'
 }
 
 /** Roles an actor can offer in a role picker. */

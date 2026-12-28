@@ -10,6 +10,7 @@ import type { TeamHue } from '@/lib/org/teamPalette'
 import type { TeamPerson } from '@/lib/org/teamTree'
 import { cn } from '@/lib/utils'
 
+import { HeadBadge } from './HeadBadge'
 import { PersonAvatar } from './PersonAvatar'
 import { chartItemId, useTeamChart } from './TeamChartContext'
 
@@ -17,6 +18,7 @@ interface PersonRowProps {
   person: TeamPerson
   teamName: string
   hue: TeamHue
+  isHead?: boolean
 }
 
 const ROW =
@@ -29,7 +31,7 @@ const ROW =
  * shows a card with Email and Profile; Slack is left out until Slack member
  * IDs are stored.
  */
-export const PersonRow = ({ person, teamName, hue }: PersonRowProps) => {
+export const PersonRow = ({ person, teamName, hue, isHead = false }: PersonRowProps) => {
   const { canOpenProfiles, matchedPeople, activeMatch } = useTeamChart()
   const itemId = chartItemId('person', person.id)
   const isMatch = matchedPeople.has(person.id)
@@ -46,9 +48,12 @@ export const PersonRow = ({ person, teamName, hue }: PersonRowProps) => {
   const body = (
     <>
       <PersonAvatar name={person.name} avatarUrl={person.avatarUrl} toneClassName={hue.avatar} />
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate text-sm font-semibold text-foreground" title={person.name}>
-          {person.name}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-sm font-semibold text-foreground" title={person.name}>
+            {person.name}
+          </span>
+          {isHead ? <HeadBadge teamName={teamName} /> : null}
         </span>
         <span className="truncate text-sm text-slate-600 dark:text-slate-400" title={person.subtitle}>
           {person.subtitle}
@@ -69,7 +74,7 @@ export const PersonRow = ({ person, teamName, hue }: PersonRowProps) => {
             type="button"
             className={rowClassName}
             data-team-chart-item={itemId}
-            aria-label={`${person.name}, ${person.subtitle}`}
+            aria-label={[person.name, isHead ? `Head of ${teamName}` : null, person.subtitle].filter(Boolean).join(', ')}
             {...card.triggerProps}
           >
             {body}

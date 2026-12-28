@@ -13,7 +13,7 @@ const TEAM_TREE_PERSON = ['department_id', 'designation']
 const schema = (isMigrated: boolean): Record<string, Set<string>> => ({
   directory: new Set([...PERSON, ...(isMigrated ? TEAM_TREE_PERSON : [])]),
   employees: new Set([...PERSON, ...(isMigrated ? TEAM_TREE_PERSON : [])]),
-  departments: new Set(['id', 'name', ...(isMigrated ? ['parent_id'] : [])]),
+  departments: new Set(['id', 'name', 'head_of_department_id', ...(isMigrated ? ['parent_id'] : [])]),
   employee_types: new Set(['id', 'name']),
   general_settings: new Set(['key', 'value']),
 })
@@ -30,9 +30,9 @@ const DATA: Record<string, Row[]> = {
   directory: PEOPLE,
   employees: PEOPLE,
   departments: [
-    { id: 'ceo', name: 'CEO Office', parent_id: null },
-    { id: 'platform', name: 'Platform Dev', parent_id: 'ceo' },
-    { id: 'pnc', name: 'PnC', parent_id: null },
+    { id: 'ceo', name: 'CEO Office', parent_id: null, head_of_department_id: null },
+    { id: 'platform', name: 'Platform Dev', parent_id: 'ceo', head_of_department_id: 'a' },
+    { id: 'pnc', name: 'PnC', parent_id: null, head_of_department_id: 'x' },
   ],
   employee_types: [
     { id: 'fte', name: 'Full-Time Employee (FTE)' },
@@ -169,5 +169,73 @@ describe('getOrgChart', () => {
     vi.mocked(guard).mockResolvedValueOnce({ ok: false, error: 'Forbidden' })
     const result = await getOrgChart('employees')
     expect(result).toEqual({ ok: false, error: 'Forbidden' })
+  })
+
+  it('marks the head of each team', async () => {
+    const result = await getOrgChart()
+    if (!result.ok) throw new Error(result.error)
+    const platform = flattenTeams(result.chart.tree.teams).find((t) => t.id === 'platform')
+    expect(platform?.headEmployeeId).toBe('a')
+  })
+
+  it('leaves headEmployeeId null for a team with no head', async () => {
+    const result = await getOrgChart()
+    if (!result.ok) throw new Error(result.error)
+    const ceo = flattenTeams(result.chart.tree.teams).find((t) => t.id === 'ceo')
+    expect(ceo?.headEmployeeId).toBeNull()
+  })
+
+  it('does not mark a head who is not in the active set', async () => {
+    const result = await getOrgChart()
+    if (!result.ok) throw new Error(result.error)
+    const pnc = flattenTeams(result.chart.tree.teams).find((t) => t.id === 'pnc')
+    expect(pnc?.headEmployeeId).toBeNull()
+  })
+
+  it('marks heads before the team-tree migration too', async () => {
+    isMigrated = false
+    const result = await getOrgChart()
+    if (!result.ok) throw new Error(result.error)
+    expect(result.chart.tree.teams.find((t) => t.id === 'platform')?.headEmployeeId).toBe('a')
+    expect(result.chart.tree.teams.find((t) => t.id === 'pnc')?.headEmployeeId).toBeNull()
+  })
+
+  // A head with nobody above them is drawn as a leader, not as a team row.
+  it('says whether a top-level leader heads their own team', async () => {
+    const before = await getOrgChart()
+    if (!before.ok) throw new Error(before.error)
+    expect(before.chart.leaders?.[0].isHead).toBe(false)
+
+    const ceo = DATA.departments[0]
+    ceo.head_of_department_id = 'me'
+    try {
+      const after = await getOrgChart()
+      if (!after.ok) throw new Error(after.error)
+      expect(after.chart.leaders?.[0].isHead).toBe(true)
+    } finally {
+      ceo.head_of_department_id = null
+    }
+  })
+})
+
+describe('getMyTeamChart: the viewer as head', () => {
+  beforeEach(() => {
+    isMigrated = true
+  })
+
+  it('says whether the viewer heads their own team', async () => {
+    const before = await getMyTeamChart()
+    if (!before.ok) throw new Error(before.error)
+    expect(before.chart.root).toMatchObject({ isHead: false })
+
+    const ceo = DATA.departments[0]
+    ceo.head_of_department_id = 'me'
+    try {
+      const after = await getMyTeamChart()
+      if (!after.ok) throw new Error(after.error)
+      expect(after.chart.root).toMatchObject({ isHead: true })
+    } finally {
+      ceo.head_of_department_id = null
+    }
   })
 })

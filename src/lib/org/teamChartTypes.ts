@@ -11,6 +11,8 @@ export type TeamChartRoot =
       person: TeamPerson
       teamName: string | null
       directReports: number
+      /** Heads the team named above. */
+      isHead: boolean
     }
   | { kind: 'org'; name: string }
 
@@ -19,6 +21,8 @@ export interface TeamChartLeader {
   person: TeamPerson
   teamName: string | null
   directReports: number
+  /** Heads the team named above. */
+  isHead: boolean
 }
 
 /** Everything the chart needs, as plain props. */

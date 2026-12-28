@@ -33,6 +33,7 @@ const noTeamLane = (people: TeamPerson[]): TeamNode => ({
   id: NO_TEAM_ID,
   name: 'No team',
   parentId: null,
+  headEmployeeId: null,
   depth: 1,
   hueIndex: NO_TEAM_HUE_INDEX,
   members: people,

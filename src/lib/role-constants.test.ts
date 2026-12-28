@@ -271,6 +271,26 @@ describe('canAccessRoute', () => {
   })
 })
 
+describe('head of department preview', () => {
+  // `/api/departments` is open to every staff role, and the longest matching
+  // prefix wins, so losing the preview's own entry would not fail closed: it
+  // would fall back to `self`.
+  const url = '/api/departments/hod-preview'
+
+  it('refuses a Platform Admin and an Employee, who may read the department list', () => {
+    for (const role of ['platform_admin', 'employee'] as const) {
+      expect(canAccessRoute(role, '/api/departments'), role).toBe(true)
+      expect(canAccessRoute(role, url), role).toBe(false)
+    }
+  })
+
+  it('allows Super Admin and PnC Admin, and no other role', () => {
+    expect(canAccessRoute('super_admin', url)).toBe(true)
+    expect(canAccessRoute('pnc_admin', url)).toBe(true)
+    expect(ROLE_CODES.filter((role) => canAccessRoute(role, url))).toEqual(['super_admin', 'pnc_admin'])
+  })
+})
+
 describe('assignableRoles', () => {
   it('never offers a lifecycle role in a picker', () => {
     for (const actor of [...ROLE_CODES, null] as (RoleCode | null)[]) {

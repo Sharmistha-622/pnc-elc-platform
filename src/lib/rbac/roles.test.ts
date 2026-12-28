@@ -8,6 +8,7 @@ import {
   canReach,
   canImpersonate,
   canGrantRole,
+  canSetDepartment,
   grantableRoles,
   isSensitiveRole,
   isAutoAssigned,
@@ -302,5 +303,14 @@ describe('canGrantRole', () => {
       expect(grantableRoles(actor), actor).toEqual([])
     }
     expect(grantableRoles(null)).toEqual([])
+  })
+})
+
+describe('canSetDepartment', () => {
+  it('is only for those who edit general data, so never Platform Admin', () => {
+    expect(ROLE_CODES.filter((code) => canSetDepartment(code)).sort()).toEqual(
+      ['pnc_admin', 'pnc_ops', 'super_admin'],
+    )
+    expect(canSetDepartment(null)).toBe(false)
   })
 })
