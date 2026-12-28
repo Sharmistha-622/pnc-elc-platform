@@ -1,5 +1,17 @@
 [
   {
+    "version": "2.33.01",
+    "date": "2026-12-28",
+    "title": "Restrict direct updates to employees.manager_id by role",
+    "type": "patch",
+    "changes": [
+      {
+        "category": "Security",
+        "description": "reporting-line column updates hardened."
+      }
+    ]
+  },
+  {
     "version": "2.33.00",
     "date": "2026-12-28",
     "title": "The head of a department becomes the manager of everyone in it",
