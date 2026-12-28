@@ -2,14 +2,22 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { syncEmployeeDepartment } from './syncDepartment'
 
-// The employees table and the older teams table, with LIKE matched the way
-// Postgres matches it (`_` and `%` are wildcards unless escaped with `\`).
+// The employees and departments tables, with LIKE matched the way Postgres
+// matches it (`_` and `%` are wildcards unless escaped with `\`).
 
-type Row = { id: string; email: string; team: string | null; team_id: string | null }
+type Row = {
+  id: string
+  email: string
+  team: string | null
+  team_id: string | null
+  department_id: string | null
+}
 
 const state = {
   employees: [] as Row[],
-  teams: [] as { id: string; name: string }[],
+  departments: [] as { id: string; name: string }[],
+  queriedTables: [] as string[],
+  departmentError: null as null | { code: string; message: string },
   lookupError: null as null | { code: string; message: string },
   updateError: null as null | { code: string; message: string },
 }
@@ -28,14 +36,17 @@ function likeToRegex(pattern: string): RegExp {
 
 const admin = {
   from: (table: string) => {
-    if (table === 'teams') {
+    state.queriedTables.push(table)
+    if (table === 'departments') {
       return {
-        select: () => ({
-          ilike: (_col: string, pattern: string) => ({
-            maybeSingle: async () => ({ data: state.teams.find((t) => likeToRegex(pattern).test(t.name)) ?? null }),
-          }),
-        }),
+        select: async () =>
+          state.departmentError
+            ? { data: null, error: state.departmentError }
+            : { data: state.departments, error: null },
       }
+    }
+    if (table === 'teams') {
+      throw new Error('syncEmployeeDepartment must not query the legacy teams table')
     }
     return {
       select: () => ({
@@ -60,19 +71,38 @@ const teamOf = (email: string) => state.employees.find((e) => e.email === email)
 
 beforeEach(() => {
   state.employees = [
-    { id: 'e-1', email: 'First_Last@example.com', team: null, team_id: null },
-    { id: 'e-2', email: 'firstxlast@example.com', team: 'Growth', team_id: null },
-    { id: ID, email: 'directory@example.com', team: null, team_id: null },
+    { id: 'e-1', email: 'First_Last@example.com', team: null, team_id: null, department_id: null },
+    { id: 'e-2', email: 'firstxlast@example.com', team: 'Growth', team_id: null, department_id: 'd-growth' },
+    { id: ID, email: 'directory@example.com', team: null, team_id: null, department_id: null },
   ]
-  state.teams = [{ id: 't-1', name: 'Finance' }]
+  state.departments = [
+    { id: 'd-1', name: 'Finance' },
+    { id: 'd-2', name: 'Alumni Growth' },
+  ]
+  state.queriedTables = []
+  state.departmentError = null
   state.lookupError = null
   state.updateError = null
 })
 
 describe('syncEmployeeDepartment', () => {
-  it('writes the department name, and the teams link when one matches', async () => {
-    expect(await syncEmployeeDepartment(admin, { email: ' first_last@EXAMPLE.com ', department: 'Finance' })).toEqual({ ok: true })
-    expect(state.employees[0]).toMatchObject({ team: 'Finance', team_id: 't-1' })
+  it('resolves department_id from departments by name (case-insensitive) without querying teams', async () => {
+    expect(await syncEmployeeDepartment(admin, { email: ' first_last@EXAMPLE.com ', department: '  finance ' })).toEqual({ ok: true })
+    expect(state.employees[0]).toMatchObject({ team: 'finance', department_id: 'd-1' })
+    expect(state.queriedTables).toContain('departments')
+    expect(state.queriedTables).not.toContain('teams')
+  })
+
+  it('uses an explicit departmentId directly without querying departments', async () => {
+    expect(
+      await syncEmployeeDepartment(admin, {
+        email: 'first_last@example.com',
+        department: 'Alumni Growth',
+        departmentId: 'd-2',
+      }),
+    ).toEqual({ ok: true })
+    expect(state.employees[0]).toMatchObject({ team: 'Alumni Growth', department_id: 'd-2' })
+    expect(state.queriedTables).not.toContain('departments')
   })
 
   it('matches the email exactly: an underscore is not a wildcard', async () => {
@@ -86,39 +116,48 @@ describe('syncEmployeeDepartment', () => {
     expect(state.employees.map((e) => e.team)).toEqual([null, 'Growth', null])
   })
 
-  it('writes the name and clears the link when no teams row matches', async () => {
+  it('writes the name and clears department_id when no departments row matches', async () => {
+    state.employees[0].department_id = 'd-1'
     await syncEmployeeDepartment(admin, { email: 'first_last@example.com', department: 'CEO Office' })
-    expect(state.employees[0]).toMatchObject({ team: 'CEO Office', team_id: null })
+    expect(state.employees[0]).toMatchObject({ team: 'CEO Office', department_id: null })
   })
 
-  it('clears both for "None"', async () => {
+  it('clears team, department_id, and legacy team_id for "None"', async () => {
     state.employees[0].team = 'Finance'
-    state.employees[0].team_id = 't-1'
+    state.employees[0].department_id = 'd-1'
+    state.employees[0].team_id = 'legacy-t-1'
     await syncEmployeeDepartment(admin, { email: 'first_last@example.com', department: 'None' })
-    expect(state.employees[0]).toMatchObject({ team: null, team_id: null })
+    expect(state.employees[0]).toMatchObject({ team: null, department_id: null, team_id: null })
+    expect(state.queriedTables).not.toContain('departments')
   })
 
   it('also updates the record with the given employee id', async () => {
-    await syncEmployeeDepartment(admin, { email: 'someone@example.com', employeeId: ID, department: 'PnC' })
-    expect(teamOf('directory@example.com')).toBe('PnC')
-    await syncEmployeeDepartment(admin, { email: 'someone@example.com', employeeId: 'not-a-uuid', department: 'Finance' })
-    expect(teamOf('directory@example.com')).toBe('PnC')
+    await syncEmployeeDepartment(admin, { email: 'someone@example.com', employeeId: ID, department: 'Finance' })
+    expect(state.employees[2]).toMatchObject({ team: 'Finance', department_id: 'd-1' })
+    await syncEmployeeDepartment(admin, { email: 'someone@example.com', employeeId: 'not-a-uuid', department: 'Alumni Growth' })
+    expect(state.employees[2]).toMatchObject({ team: 'Finance', department_id: 'd-1' })
   })
 
   it('succeeds without a change when there is no record', async () => {
-    expect(await syncEmployeeDepartment(admin, { email: 'nobody@example.com', department: 'PnC' })).toEqual({ ok: true })
+    expect(await syncEmployeeDepartment(admin, { email: 'nobody@example.com', department: 'Finance' })).toEqual({ ok: true })
   })
 
-  it('reports a failed lookup or write without passing the database message on', async () => {
+  it('reports a failed department lookup, employee lookup, or write without passing the database message on', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    state.departmentError = { code: '42501', message: 'secret detail' }
+    expect(await syncEmployeeDepartment(admin, { email: 'first_last@example.com', department: 'Finance' })).toEqual({
+      ok: false,
+      error: 'The employee record could not be updated.',
+    })
+    state.departmentError = null
     state.lookupError = { code: '42501', message: 'secret detail' }
-    expect(await syncEmployeeDepartment(admin, { email: 'first_last@example.com', department: 'PnC' })).toEqual({
+    expect(await syncEmployeeDepartment(admin, { email: 'first_last@example.com', department: 'Finance' })).toEqual({
       ok: false,
       error: 'The employee record could not be updated.',
     })
     state.lookupError = null
     state.updateError = { code: '42501', message: 'secret detail' }
-    expect((await syncEmployeeDepartment(admin, { email: 'first_last@example.com', department: 'PnC' })).ok).toBe(false)
+    expect((await syncEmployeeDepartment(admin, { email: 'first_last@example.com', department: 'Finance' })).ok).toBe(false)
     expect(JSON.stringify(errors.mock.calls)).not.toContain('secret detail')
     errors.mockRestore()
   })
