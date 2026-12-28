@@ -1,5 +1,17 @@
 [
   {
+    "version": "2.32.02",
+    "date": "2026-12-28",
+    "title": "Harden lookup route error handling and field allowlists",
+    "type": "patch",
+    "changes": [
+      {
+        "category": "Security",
+        "description": "lookup API routes hardened with safe error responses and explicit write field allowlists."
+      }
+    ]
+  },
+  {
     "version": "2.32.01",
     "date": "2026-12-28",
     "title": "Migrate remaining teams call sites and employee-picker scroll",
