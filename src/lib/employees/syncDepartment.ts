@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+import { departmentIdByName } from '@/lib/org/teamTree'
+
 // ============================================================================
 // Writing a department onto the employee record
 // ----------------------------------------------------------------------------
@@ -24,16 +26,20 @@ function exactPattern(email: string): string {
 /**
  * Sets the department on the employee record with this email, or with this
  * id when it is an employee id. `team` takes the department's name (null for
- * none), which is what every screen reads (`departmentOf`); `team_id` is set
- * when the older `teams` table has a row of that name, and cleared otherwise.
+ * none), which is what every screen reads (`departmentOf`); `department_id`
+ * points at `public.departments` (which is also how sub-teams and the team
+ * chart place people).
  *
- * `departmentId` is the `public.departments` row the person now belongs to,
- * which is what a sub-team actually is. It is written alongside the name
- * rather than instead of it: `employees_sync_department` would derive one
- * from the other, but a name is only unique while it is, and the id is what
- * the team chart places people by. Callers that do not know the id (the
- * import, onboarding) leave it undefined and the column is not touched, so
- * the trigger still fills it.
+ * When the caller already knows `departmentId` (e.g. the team-tree picker in
+ * Users & Roles), it is written directly. When `departmentId` is omitted, the
+ * id is resolved from `public.departments` by name (`departmentIdByName`), or
+ * cleared to null when unassigning (`None` / null). Clearing a department also
+ * nulls the legacy `team_id` column so `departmentOf()` does not fall back to
+ * a stale `teams` join.
+ *
+ * A caller that passes neither `department` nor `departmentId` leaves both
+ * columns untouched: a save that only changes the designation does not move
+ * the person, and so does not move their reporting line either.
  *
  * The records are found first, by exact email (ignoring case) or by id, and
  * then updated by id: an email is never read as a pattern or as filter syntax.
@@ -60,10 +66,27 @@ export async function syncEmployeeDepartment(
   const department = target.department && target.department !== 'None' ? target.department.trim() : null
 
   try {
-    let teamId: string | null = null
-    if (department) {
-      const { data: teamRecord } = await admin.from('teams').select('id').ilike('name', department).maybeSingle()
-      teamId = (teamRecord as { id?: string } | null)?.id ?? null
+    let resolvedDepartmentId: string | null | undefined
+    if (target.departmentId !== undefined) {
+      resolvedDepartmentId = target.departmentId
+    } else if (target.department === undefined) {
+      resolvedDepartmentId = undefined
+    } else if (department) {
+      const { data: deptRows, error: deptError } = await admin.from('departments').select('id, name')
+      if (deptError) {
+        console.error('Employee department lookup failed', { code: (deptError as { code?: string }).code ?? null })
+        return { ok: false, error: 'The employee record could not be updated.' }
+      }
+      const idFor = departmentIdByName(
+        ((deptRows ?? []) as { id: string; name: string }[]).map((d) => ({
+          id: d.id,
+          name: d.name,
+          parentId: null,
+        })),
+      )
+      resolvedDepartmentId = idFor(department)
+    } else {
+      resolvedDepartmentId = null
     }
 
     const ids = await employeeIdsFor(admin, email, target.employeeId)
@@ -73,8 +96,10 @@ export async function syncEmployeeDepartment(
     const { error } = await admin
       .from('employees')
       .update({
-        ...(target.department === undefined ? {} : { team: department, team_id: teamId }),
-        ...(target.departmentId === undefined ? {} : { department_id: target.departmentId }),
+        ...(target.department === undefined
+          ? {}
+          : { team: department, ...(department === null ? { team_id: null } : {}) }),
+        ...(resolvedDepartmentId === undefined ? {} : { department_id: resolvedDepartmentId }),
         ...(target.fields ?? {}),
         updated_at: new Date().toISOString(),
       })

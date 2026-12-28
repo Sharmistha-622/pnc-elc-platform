@@ -159,8 +159,9 @@ describe('XLSX employee import and Import History', () => {
               return {
                 select: async () => ({
                   data: [
-                    { name: 'CEO Office', is_archived: false },
-                    { name: 'Finance', is_archived: false },
+                    { id: 'dept-ceo', name: 'CEO Office', is_archived: false },
+                    { id: 'dept-fin', name: 'Finance', is_archived: false },
+                    { id: 'dept-old', name: 'Archived Team', is_archived: true },
                   ],
                   error: null,
                 }),
@@ -178,15 +179,7 @@ describe('XLSX employee import and Import History', () => {
               }
             }
             if (table === 'teams') {
-              return {
-                select: async () => ({
-                  data: [
-                    { id: 'team-ceo', name: 'CEO Office' },
-                    { id: 'team-fin', name: 'Finance' },
-                  ],
-                  error: null,
-                }),
-              }
+              throw new Error('runEmployeeImport must not query the legacy teams table')
             }
             if (table === 'employee_audit_log') {
               return {
@@ -242,6 +235,10 @@ describe('XLSX employee import and Import History', () => {
     expect(xlsxResult).toEqual(csvResult)
     expect(xlsxDb.insertedRows).toEqual(csvDb.insertedRows)
     expect(xlsxDb.updatedRows).toEqual(csvDb.updatedRows)
+    expect(csvDb.insertedRows[0]).toMatchObject({ team: 'CEO Office', department_id: 'dept-ceo' })
+    expect(csvDb.insertedRows[0]).not.toHaveProperty('team_id')
+    expect(csvDb.updatedRows[0]).toMatchObject({ team: 'Finance', department_id: 'dept-fin' })
+    expect(csvDb.updatedRows[0]).not.toHaveProperty('team_id')
 
     mockCreateServerSupabase.mockResolvedValueOnce(xlsxDb.client)
     const history = await getEmployeeImportHistory()

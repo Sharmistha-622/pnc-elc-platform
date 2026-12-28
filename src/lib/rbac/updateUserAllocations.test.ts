@@ -96,7 +96,9 @@ function table(name: string) {
       resolve(
         name === 'seniority_levels'
           ? { data: inIds.map((id) => state.levels[id]).filter(Boolean), error: null }
-          : { data: null, error: name === 'employees' ? state.employeeError : null },
+          : name === 'departments'
+            ? { data: Object.values(state.departments), error: null }
+            : { data: null, error: name === 'employees' ? state.employeeError : null },
       ),
   }
   return q
@@ -290,7 +292,7 @@ describe('updateUserAllocations', () => {
     as(ids.root, 'super_admin')
     expect((await move(ids.emp, 'employee', 'CEO Office')).success).toBe(true)
     expect(state.employeeUpdates).toHaveLength(1)
-    expect(Object.keys(state.employeeUpdates[0]).sort()).toEqual(['team', 'team_id', 'updated_at'])
+    expect(Object.keys(state.employeeUpdates[0]).sort()).toEqual(['department_id', 'team', 'updated_at'])
     expect(state.employeeUpdates[0].team).toBe('CEO Office')
   })
 
@@ -468,10 +470,10 @@ describe('updateUserAllocations: moving someone into a team by id', () => {
     expect(state.employeeUpdates[0]).toMatchObject({ team: null, department_id: null })
   })
 
-  it('leaves department_id alone when no id is sent', async () => {
+  it('resolves department_id from departments when only a team name is sent', async () => {
     as(ids.root, 'super_admin')
     expect((await move(ids.emp, 'employee', 'Growth')).success).toBe(true)
-    expect(state.employeeUpdates[0]).not.toHaveProperty('department_id')
+    expect(state.employeeUpdates[0]).toMatchObject({ team: 'Growth', department_id: 'dept-growth' })
   })
 })
 

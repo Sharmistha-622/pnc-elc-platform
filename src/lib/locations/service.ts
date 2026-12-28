@@ -22,11 +22,19 @@ export class LocationError extends Error {
   }
 }
 
-function friendly(error: { code?: string; message: string }): LocationError {
+function friendly(
+  context: string,
+  error: { code?: string; message?: string },
+  fallback: string
+): LocationError {
+  console.error(`${context} failed`, {
+    code: error.code ?? null,
+    detail: error.message ?? null,
+  });
   if (error.code === '23505') return new LocationError('A location with that name already exists.', 409);
   if (error.code === '23503') return new LocationError('That state is not in the list of states.', 400);
   if (error.code === '42501') return new LocationError('You do not have access to do that.', 403);
-  return new LocationError(error.message);
+  return new LocationError(fallback, 500);
 }
 
 export async function getLocations(options: { includeClosed?: boolean; type?: LocationType } = {}): Promise<Location[]> {
@@ -36,14 +44,14 @@ export async function getLocations(options: { includeClosed?: boolean; type?: Lo
   if (!includeClosed) query = query.eq('status', 'active');
   if (type) query = query.eq('type', type);
   const { data, error } = await query;
-  if (error) throw friendly(error);
+  if (error) throw friendly('locations fetch', error, 'Failed to fetch locations');
   return (data ?? []) as Location[];
 }
 
 export async function getStates(): Promise<IndianState[]> {
   const supabase = await createServerSupabaseClient();
   const { data, error } = await supabase.from('indian_states').select('code, name, kind, aliases').order('name');
-  if (error) throw friendly(error);
+  if (error) throw friendly('states fetch', error, 'Failed to fetch states');
   return (data ?? []) as IndianState[];
 }
 
@@ -60,14 +68,14 @@ export async function createLocation(input: CreateLocationInput): Promise<Locati
     })
     .select()
     .single();
-  if (error) throw friendly(error);
+  if (error) throw friendly('location create', error, 'Failed to create location');
   return data as Location;
 }
 
 export async function updateLocation(id: string, updates: UpdateLocationInput): Promise<Location> {
   const supabase = await createServerSupabaseClient();
   const { data, error } = await supabase.from('ng_locations').update(updates).eq('id', id).select();
-  if (error) throw friendly(error);
+  if (error) throw friendly('location update', error, 'Failed to update location');
   // A row the policies hide or refuse updates nothing, without an error.
   if (!data?.length) throw new LocationError('Location not found, or you cannot change it.', 404);
   return data[0] as Location;

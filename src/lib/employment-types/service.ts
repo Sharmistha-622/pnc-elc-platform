@@ -165,6 +165,19 @@ export async function createEmploymentType(input: CreateEmploymentTypeInput): Pr
   return newType;
 }
 
+/** Fields a caller may change. Anything else in a request body is dropped. */
+const UPDATABLE_FIELDS = ['code', 'name', 'description', 'status'] as const;
+
+export function pickEmploymentTypeUpdates(
+  body: Record<string, unknown>
+): UpdateEmploymentTypeInput {
+  const updates: Record<string, unknown> = {};
+  for (const field of UPDATABLE_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(body, field)) updates[field] = body[field];
+  }
+  return updates as UpdateEmploymentTypeInput;
+}
+
 export async function updateEmploymentType(
   id: string,
   updates: UpdateEmploymentTypeInput

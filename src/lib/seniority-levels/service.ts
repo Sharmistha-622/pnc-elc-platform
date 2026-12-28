@@ -20,21 +20,36 @@ import type {
 
 const COLUMNS = 'id, name, rank, description, is_archived, created_at, updated_at';
 
-/** Why a write was refused, in words the person editing can act on. */
-function writeRefusal(error: { code?: string; message?: string }): string {
+export class SeniorityLevelError extends Error {
+  constructor(message: string, readonly status: number = 500) {
+    super(message);
+    this.name = 'SeniorityLevelError';
+  }
+}
+
+/** Maps a database write error to a safe, user-actionable `SeniorityLevelError`. */
+function writeRefusal(error: { code?: string; message?: string }): SeniorityLevelError {
   // 23505: the unique index on `name` or on `rank`.
   if (error.code === '23505') {
-    return error.message?.includes('rank')
+    const message = error.message?.includes('rank')
       ? 'Another level already sits at that position. Give this one a different position.'
       : 'A level with that name already exists.';
+    return new SeniorityLevelError(message, 409);
   }
-  if (error.code === '23514') return 'A level needs a name, and a position of 1 or more.';
-  if (error.code === '42501') return 'You do not have access to do that.';
+  if (error.code === '23514') {
+    return new SeniorityLevelError('A level needs a name, and a position of 1 or more.', 400);
+  }
+  if (error.code === '42501') {
+    return new SeniorityLevelError('You do not have access to do that.', 403);
+  }
   // 42P01 / PGRST205: the table is not there yet on this database.
   if (error.code === '42P01' || error.code === 'PGRST205') {
-    return 'Seniority levels will be available once the database update is applied.';
+    return new SeniorityLevelError(
+      'Seniority levels will be available once the database update is applied.',
+      503
+    );
   }
-  return error.message || 'The level could not be saved.';
+  return new SeniorityLevelError('The level could not be saved.', 500);
 }
 
 /**
@@ -68,8 +83,12 @@ export async function createSeniorityLevel(input: CreateSeniorityLevelInput): Pr
     .single();
 
   if (error || !data) {
-    console.error('seniority level create failed', { code: (error as { code?: string } | null)?.code ?? null });
-    throw new Error(writeRefusal(error ?? {}));
+    const err = (error ?? {}) as { code?: string; message?: string };
+    console.error('seniority level create failed', {
+      code: err.code ?? null,
+      detail: err.message ?? null,
+    });
+    throw writeRefusal(err);
   }
   return data as SeniorityLevel;
 }
@@ -98,8 +117,12 @@ export async function updateSeniorityLevel(
     .single();
 
   if (error || !data) {
-    console.error('seniority level update failed', { code: (error as { code?: string } | null)?.code ?? null });
-    throw new Error(writeRefusal(error ?? {}));
+    const err = (error ?? {}) as { code?: string; message?: string };
+    console.error('seniority level update failed', {
+      code: err.code ?? null,
+      detail: err.message ?? null,
+    });
+    throw writeRefusal(err);
   }
   return data as SeniorityLevel;
 }

@@ -163,19 +163,19 @@ export async function getMyProfileData(): Promise<{
     // manager's email.
     const { data: mgr } = await supabase
       .from('directory')
-      .select('id, name, email, team, team_id')
+      .select('id, name, email, team, department_id')
       .eq('id', empRecord.manager_id)
       .maybeSingle()
 
     if (mgr) {
-      const { data: mgrTeam } = mgr.team_id
-        ? await supabase.from('teams').select('name').eq('id', mgr.team_id).maybeSingle()
+      const { data: mgrDept } = mgr.department_id
+        ? await supabase.from('departments').select('name').eq('id', mgr.department_id).maybeSingle()
         : { data: null }
       managerInfo = {
         id: mgr.id,
         name: mgr.name,
         email: mgr.email ?? null,
-        team: departmentOf({ team: mgr.team, teams: mgrTeam } as Parameters<typeof departmentOf>[0]),
+        team: departmentOf({ team: mgrDept?.name }) ?? departmentOf({ team: mgr.team }),
         avatarUrl: mgr.email ? userMap.get(mgr.email.toLowerCase())?.avatarUrl || null : null,
       }
     }

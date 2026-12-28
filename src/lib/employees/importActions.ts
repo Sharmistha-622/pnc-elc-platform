@@ -19,6 +19,7 @@ import {
   type ImportPlan,
 } from '@/lib/employees/import'
 import { parseXlsx } from '@/lib/employees/xlsx'
+import { departmentIdByName } from '@/lib/org/teamTree'
 
 // Importing changes the directory, which the matrix makes `general: edit`:
 // Super Admin, PnC Admin and PnC Ops. The writes go through the caller's own
@@ -160,14 +161,15 @@ async function loadDirectory(
   }
 }
 
-async function loadContext(db: SupabaseClient): Promise<ImportContext & { teamIds: Map<string, string> }> {
-  const [directory, types, departments, teams, levels] = await Promise.all([
+async function loadContext(
+  db: SupabaseClient,
+): Promise<ImportContext & { departmentIdFor: (name: string | null | undefined) => string | null }> {
+  const [directory, types, departments, levels] = await Promise.all([
     loadDirectory(db),
     db.from('employee_types').select('id, code, name'),
     // Sub-teams are rows here like any other department, so a sub-team's own
     // name resolves in the `team` column with no mention of its parent.
-    db.from('departments').select('name, is_archived'),
-    db.from('teams').select('id, name'),
+    db.from('departments').select('id, name, is_archived'),
     db.from('seniority_levels').select('id, name, is_archived'),
   ])
   if (types.error) throw new Error(`Could not read employment types: ${types.error.message}`)
@@ -178,19 +180,19 @@ async function loadContext(db: SupabaseClient): Promise<ImportContext & { teamId
     ? []
     : ((levels.data ?? []) as { id: string; name: string; is_archived: boolean }[]).filter((l) => !l.is_archived)
 
+  const activeDepartments = ((departments.data ?? []) as { id: string; name: string; is_archived: boolean }[]).filter(
+    (d) => !d.is_archived,
+  )
+
   return {
     existing: directory.rows,
     seniorityLevels: levelRows.map((l) => ({ id: l.id, name: l.name })),
     supportsPersonDetails: directory.supportsPersonDetails && !levels.error,
     employeeTypes: ((types.data ?? []) as { id: string; code: string | null; name: string | null }[])
       .filter((t): t is { id: string; code: string; name: string | null } => Boolean(t.code)),
-    departments: ((departments.data ?? []) as { name: string; is_archived: boolean }[])
-      .filter((d) => !d.is_archived)
-      .map((d) => d.name),
+    departments: activeDepartments.map((d) => d.name),
     allowedDomains: allowedEmailDomains(),
-    teamIds: new Map(
-      ((teams.data ?? []) as { id: string; name: string }[]).map((t) => [t.name.trim().toLowerCase(), t.id])
-    ),
+    departmentIdFor: departmentIdByName(activeDepartments.map((d) => ({ id: d.id, name: d.name, parentId: null }))),
   }
 }
 
@@ -258,8 +260,6 @@ export async function runEmployeeImport(input: ImportFileInput): Promise<RunResu
     const key = e.email?.trim().toLowerCase()
     if (key) idByEmail.set(key, e.id)
   }
-  const teamIdFor = (team: string | null | undefined) =>
-    team ? ctx.teamIds.get(team.trim().toLowerCase()) ?? null : null
 
   let created = 0
   let updated = 0
@@ -286,7 +286,7 @@ export async function runEmployeeImport(input: ImportFileInput): Promise<RunResu
           joining_date: r.write.joining_date,
           status: r.write.status ?? 'active',
           team: r.write.team ?? null,
-          team_id: teamIdFor(r.write.team),
+          department_id: ctx.departmentIdFor(r.write.team),
           confirmation_date: r.write.confirmation_date ?? null,
           conversion_date: r.write.conversion_date ?? null,
           is_alumni: r.write.is_alumni,
@@ -315,7 +315,7 @@ export async function runEmployeeImport(input: ImportFileInput): Promise<RunResu
     // Every filled cell but the email, which is how the person was found.
     const patch: Record<string, unknown> = { ...r.write, updated_at: now }
     delete patch.email
-    if ('team' in r.write) patch.team_id = teamIdFor(r.write.team)
+    if ('team' in r.write) patch.department_id = ctx.departmentIdFor(r.write.team)
     const onlyManager = r.changes.every((c) => c.field === 'manager_email')
     if (!onlyManager) {
       const { data, error } = await db.from('employees').update(patch).eq('id', r.existingId!).select('id')

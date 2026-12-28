@@ -4,14 +4,18 @@ const {
   mockGuard,
   mockGuardResource,
   mockGetCurrentEmployee,
+  mockGetCurrentUserRole,
   mockCreateServerSupabaseClient,
+  mockCreateAdminSupabaseClient,
   mockProfileUpdated,
   mockRevalidatePath,
 } = vi.hoisted(() => ({
   mockGuard: vi.fn(),
   mockGuardResource: vi.fn(),
   mockGetCurrentEmployee: vi.fn(),
+  mockGetCurrentUserRole: vi.fn(),
   mockCreateServerSupabaseClient: vi.fn(),
+  mockCreateAdminSupabaseClient: vi.fn(),
   mockProfileUpdated: vi.fn(),
   mockRevalidatePath: vi.fn(),
 }))
@@ -25,6 +29,10 @@ vi.mock('@/lib/rbac/guard', () => ({
   guardResource: mockGuardResource,
 }))
 
+vi.mock('@/lib/rbac/getCurrentUserRole', () => ({
+  getCurrentUserRole: mockGetCurrentUserRole,
+}))
+
 vi.mock('@/lib/forms/currentEmployee', () => ({
   getCurrentEmployee: mockGetCurrentEmployee,
 }))
@@ -33,13 +41,17 @@ vi.mock('@/lib/supabase/server', () => ({
   createServerSupabaseClient: mockCreateServerSupabaseClient,
 }))
 
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminSupabaseClient: mockCreateAdminSupabaseClient,
+}))
+
 vi.mock('@/lib/audit/events', () => ({
   auditEmployee: {
     profileUpdated: mockProfileUpdated,
   },
 }))
 
-import { updateMyContactDetails, updateReportingManager } from './profileActions'
+import { getMyProfileData, updateMyContactDetails, updateReportingManager } from './profileActions'
 
 describe('updateMyContactDetails', () => {
   const existingRow = {
@@ -233,5 +245,147 @@ describe('updateReportingManager', () => {
     expect(res).toEqual({ success: true })
     expect(update).toHaveBeenCalledWith({ manager_id: managerId, manager_source: 'explicit' })
     expect(eq).toHaveBeenCalledWith('id', 'emp-member-333')
+  })
+})
+
+describe('getMyProfileData', () => {
+  function buildProfileSupabase(opts: {
+    mgrRow: { id: string; name: string; email: string | null; team: string | null; department_id: string | null }
+    departments: Record<string, { name: string }>
+    queriedTables: string[]
+  }) {
+    return {
+      auth: {
+        getUser: vi.fn().mockResolvedValue({
+          data: { user: { id: 'user-own', email: 'asha@example.org' } },
+        }),
+      },
+      from: vi.fn((table: string) => {
+        opts.queriedTables.push(table)
+        if (table === 'teams') {
+          throw new Error('getMyProfileData must not query the legacy teams table')
+        }
+        if (table === 'employees') {
+          return {
+            select: vi.fn(() => ({
+              order: vi.fn().mockResolvedValue({ data: [], error: null }),
+              eq: vi.fn((col: string) => {
+                if (col === 'id') {
+                  return {
+                    single: vi.fn().mockResolvedValue({
+                      data: {
+                        id: 'emp-own-111',
+                        name: 'Asha Verma',
+                        email: 'asha@example.org',
+                        team: 'Platform Dev',
+                        status: 'active',
+                        joining_date: '2024-01-01',
+                        confirmation_date: null,
+                        employee_type: 'fte',
+                        manager_id: opts.mgrRow.id,
+                        teams: null,
+                        employee_types: { name: 'FTE' },
+                      },
+                      error: null,
+                    }),
+                  }
+                }
+                return {
+                  order: vi.fn().mockResolvedValue({ data: [], error: null }),
+                }
+              }),
+            })),
+          }
+        }
+        if (table === 'directory') {
+          return {
+            select: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                maybeSingle: vi.fn().mockResolvedValue({ data: opts.mgrRow, error: null }),
+              })),
+            })),
+          }
+        }
+        if (table === 'departments') {
+          return {
+            select: vi.fn(() => ({
+              eq: vi.fn((_col: string, id: string) => ({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: opts.departments[id] ?? null,
+                  error: null,
+                }),
+              })),
+            })),
+          }
+        }
+        if (table === 'employee_profiles') {
+          return {
+            select: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+              })),
+            })),
+          }
+        }
+        return {}
+      }),
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetCurrentUserRole.mockResolvedValue({ role: 'employee' })
+    mockCreateAdminSupabaseClient.mockReturnValue(null)
+    mockGetCurrentEmployee.mockResolvedValue({
+      employee: { id: 'emp-own-111', name: 'Asha Verma', email: 'asha@example.org' },
+    })
+  })
+
+  it('resolves the manager team via department_id against departments instead of teams', async () => {
+    const queriedTables: string[] = []
+    mockCreateServerSupabaseClient.mockResolvedValue(
+      buildProfileSupabase({
+        mgrRow: {
+          id: 'emp-mgr-1',
+          name: 'Dev Malhotra',
+          email: 'dev@example.org',
+          team: null,
+          department_id: 'dept-tech',
+        },
+        departments: { 'dept-tech': { name: 'Tech & Product' } },
+        queriedTables,
+      }),
+    )
+
+    const result = await getMyProfileData()
+    expect(result.profile?.manager).toMatchObject({
+      id: 'emp-mgr-1',
+      name: 'Dev Malhotra',
+      team: 'Tech & Product',
+    })
+    expect(queriedTables).toContain('departments')
+    expect(queriedTables).not.toContain('teams')
+  })
+
+  it('falls back to mgr.team when department_id is null', async () => {
+    const queriedTables: string[] = []
+    mockCreateServerSupabaseClient.mockResolvedValue(
+      buildProfileSupabase({
+        mgrRow: {
+          id: 'emp-mgr-1',
+          name: 'Dev Malhotra',
+          email: 'dev@example.org',
+          team: 'CEO Office',
+          department_id: null,
+        },
+        departments: {},
+        queriedTables,
+      }),
+    )
+
+    const result = await getMyProfileData()
+    expect(result.profile?.manager?.team).toBe('CEO Office')
+    expect(queriedTables).not.toContain('departments')
+    expect(queriedTables).not.toContain('teams')
   })
 })
