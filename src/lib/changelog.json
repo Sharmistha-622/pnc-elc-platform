@@ -1,5 +1,33 @@
 [
   {
+    "version": "2.33.00",
+    "date": "2026-12-28",
+    "title": "The head of a department becomes the manager of everyone in it",
+    "type": "minor",
+    "changes": [
+      {
+        "category": "Features",
+        "description": "Naming a department's Head of Department now makes them the manager of everyone in that department, and of the departments beneath it that have no head of their own. People whose manager was set deliberately keep them."
+      },
+      {
+        "category": "Features",
+        "description": "The Assign / Edit HOD dialog now shows whose reporting line will change, and who keeps their own manager, before the change is saved."
+      },
+      {
+        "category": "Features",
+        "description": "An employee's profile now shows the department they head and who they report to, and the org chart marks each team's head."
+      },
+      {
+        "category": "Security",
+        "description": "Setting a department's head is restricted to Super Admin and PnC Admin in the database as well as in the API, so the restriction holds for a request sent to PostgREST directly rather than through the route."
+      },
+      {
+        "category": "Security",
+        "description": "Moving a person between departments is no longer available to Platform Admin, because a department move now changes who manages that person."
+      }
+    ]
+  },
+  {
     "version": "2.32.02",
     "date": "2026-12-28",
     "title": "Harden lookup route error handling and field allowlists",
